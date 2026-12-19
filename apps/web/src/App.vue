@@ -32,7 +32,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'editor-shell': route.kind === 'editor' }">
     <header class="topbar">
       <a href="/" class="brand" @click.prevent="goHome">
         <span class="brand-mark"></span>
@@ -65,3 +65,11 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.app-shell.editor-shell { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+.app-shell.editor-shell > .topbar { flex: 0 0 auto; position: relative; }
+@media (max-width: 980px) {
+  .app-shell.editor-shell { height: auto; min-height: 100dvh; overflow: visible; }
+}
+</style>

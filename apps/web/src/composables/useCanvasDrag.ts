@@ -1,0 +1,319 @@
+import { computed, onBeforeUnmount, ref } from "vue";
+import { setObjectState } from "@xivstrat/diagram-editor";
+import type { SceneRoom } from "./useSceneRoom";
+import type { EditorSelection } from "./useEditorSelection";
+import { clamp, round1 } from "./utils";
+
+interface DragItem {
+  id: string;
+  startX: number;
+  startY: number;
+}
+
+interface MarqueeRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+type DragMode = "move" | "marquee" | null;
+
+export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
+  const dragging = ref(false);
+  const marqueeRect = ref<MarqueeRect | null>(null);
+  const previewOffset = ref<{ x: number; y: number } | null>(null);
+
+  let mode: DragMode = null;
+  let pointerDown = { x: 0, y: 0 };
+  let moved = false;
+  let additive = false;
+  let hitId = "";
+  let moveStart: { x: number; y: number } = { x: 0, y: 0 };
+  let moveDelta = { x: 0, y: 0 };
+  let moveItems: DragItem[] = [];
+  let marqueeStart: { x: number; y: number } = { x: 0, y: 0 };
+  let marqueeCurrent: { x: number; y: number } = { x: 0, y: 0 };
+  let cursorSent: { x: number; y: number } | null = null;
+  let cursorPending: { x: number; y: number } | null = null;
+  let cursorTimer = 0;
+  let cursorSentAt = 0;
+
+  /** 光标坐标按场地坐标广播，约 25 帧/秒；停止移动时补发最后一帧。 */
+  function broadcastCursor(point: { x: number; y: number }): void {
+    cursorPending = point;
+    const flush = (): void => {
+      const next = cursorPending;
+      cursorPending = null;
+      if (!next) return;
+      if (cursorSent && cursorSent.x === next.x && cursorSent.y === next.y) return;
+      cursorSent = next;
+      room.updatePresence({ cursor: next });
+    };
+    const wait = 40 - (performance.now() - cursorSentAt);
+    if (wait <= 0) {
+      window.clearTimeout(cursorTimer);
+      cursorTimer = 0;
+      cursorSentAt = performance.now();
+      flush();
+    } else if (!cursorTimer) {
+      cursorTimer = window.setTimeout(() => {
+        cursorTimer = 0;
+        cursorSentAt = performance.now();
+        flush();
+      }, wait);
+    }
+  }
+
+  function onCanvasPointerLeave(): void {
+    window.clearTimeout(cursorTimer);
+    cursorTimer = 0;
+    cursorPending = null;
+    if (cursorSent) {
+      cursorSent = null;
+      room.updatePresence({ cursor: null });
+    }
+  }
+
+  onBeforeUnmount(() => window.clearTimeout(cursorTimer));
+
+  const canDrag = computed(
+    () => !!selection.selectedKeyframe.value && room.synced.value && !room.structureBusy.value,
+  );
+
+  function svgRect(): DOMRect | null {
+    const svg = document.querySelector<SVGSVGElement>(".editor-stage svg");
+    return svg ? svg.getBoundingClientRect() : null;
+  }
+
+  function stageRect(): DOMRect | null {
+    const stage = document.querySelector<HTMLElement>(".editor-stage");
+    return stage ? stage.getBoundingClientRect() : null;
+  }
+
+  function pointerToArena(event: PointerEvent): { x: number; y: number } | null {
+    const current = room.scene.value;
+    const rect = svgRect();
+    if (!current || !rect || rect.width === 0 || rect.height === 0) return null;
+    return {
+      x: round1(clamp(((event.clientX - rect.left) / rect.width) * current.arena.width, 0, current.arena.width)),
+      y: round1(clamp(((event.clientY - rect.top) / rect.height) * current.arena.height, 0, current.arena.height)),
+    };
+  }
+
+  function findHitObjectId(event: PointerEvent): string {
+    const target = event.target;
+    if (!(target instanceof Element)) return "";
+    const group = target.closest("[data-id]");
+    const id = group?.getAttribute("data-id") ?? "";
+    if (!id) return "";
+    return selection.objects.value.some((object) => object.id === id) ? id : "";
+  }
+
+  function applyPreviewTransform(): void {
+    const svg = document.querySelector<SVGSVGElement>(".editor-stage svg");
+    if (!svg) return;
+    const ids = new Set(moveItems.map((item) => item.id));
+    const dx = round1(moveDelta.x);
+    const dy = round1(moveDelta.y);
+    svg.querySelectorAll<SVGGElement>("g[data-id]").forEach((group) => {
+      const id = group.getAttribute("data-id") ?? "";
+      if (ids.has(id)) group.style.transform = `translate(${dx}px, ${dy}px)`;
+    });
+  }
+
+  function clearPreviewTransform(): void {
+    const svg = document.querySelector<SVGSVGElement>(".editor-stage svg");
+    if (!svg) return;
+    svg.querySelectorAll<SVGGElement>("g[data-id]").forEach((group) => {
+      if (group.style.transform) group.style.transform = "";
+    });
+  }
+
+  function updateMarqueeRect(): void {
+    const current = room.scene.value;
+    const svg = svgRect();
+    const stage = stageRect();
+    if (!current || !svg || !stage) return;
+    const minX = Math.min(marqueeStart.x, marqueeCurrent.x);
+    const maxX = Math.max(marqueeStart.x, marqueeCurrent.x);
+    const minY = Math.min(marqueeStart.y, marqueeCurrent.y);
+    const maxY = Math.max(marqueeStart.y, marqueeCurrent.y);
+    const left = svg.left - stage.left + (minX / current.arena.width) * svg.width;
+    const top = svg.top - stage.top + (minY / current.arena.height) * svg.height;
+    marqueeRect.value = {
+      left,
+      top,
+      width: ((maxX - minX) / current.arena.width) * svg.width,
+      height: ((maxY - minY) / current.arena.height) * svg.height,
+    };
+  }
+
+  function objectsInsideMarquee(): string[] {
+    const minX = Math.min(marqueeStart.x, marqueeCurrent.x);
+    const maxX = Math.max(marqueeStart.x, marqueeCurrent.x);
+    const minY = Math.min(marqueeStart.y, marqueeCurrent.y);
+    const maxY = Math.max(marqueeStart.y, marqueeCurrent.y);
+    const frame = selection.frame.value;
+    if (!frame) return [];
+    return selection.objects.value
+      .filter((object) => {
+        const pose = frame.poses[object.id];
+        return !!pose && pose.visible && pose.x >= minX && pose.x <= maxX && pose.y >= minY && pose.y <= maxY;
+      })
+      .map((object) => object.id);
+  }
+
+  function commitMove(): void {
+    const current = room.scene.value;
+    const connection = room.room.value;
+    const keyframe = selection.selectedKeyframe.value;
+    if (!current || !connection || !keyframe) return;
+    const doc = connection.doc;
+    doc.transact(
+      () => {
+        for (const item of moveItems) {
+          const x = round1(clamp(item.startX + moveDelta.x, 0, current.arena.width));
+          const y = round1(clamp(item.startY + moveDelta.y, 0, current.arena.height));
+          setObjectState(
+            doc,
+            keyframe.id,
+            item.id,
+            { x, y },
+            { origin: room.origin.value },
+          );
+        }
+      },
+      room.origin.value,
+    );
+    room.uiError.value = "";
+  }
+
+  function onCanvasPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    const current = room.scene.value;
+    if (!current || !room.synced.value || !selection.selectedKeyframe.value) return;
+    const point = pointerToArena(event);
+    if (!point) return;
+    const stage = event.currentTarget as HTMLElement;
+    stage.setPointerCapture(event.pointerId);
+    pointerDown = { x: event.clientX, y: event.clientY };
+    moved = false;
+    additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    hitId = findHitObjectId(event);
+    moveDelta = { x: 0, y: 0 };
+
+    if (hitId) {
+      if (additive) {
+        selection.selectObject(hitId, { additive: true });
+        if (!selection.selectedObjectIds.value.includes(hitId)) {
+          mode = null;
+          dragging.value = false;
+          releaseCapture(stage, event.pointerId);
+          return;
+        }
+      } else if (!selection.selectedObjectIds.value.includes(hitId)) {
+        selection.selectObject(hitId);
+      }
+      const frame = selection.frame.value;
+      moveItems = selection.selectedObjectIds.value
+        .map((id) => {
+          const pose = frame?.poses[id];
+          return pose && pose.visible ? { id, startX: pose.x, startY: pose.y } : null;
+        })
+        .filter((item): item is DragItem => !!item);
+      if (moveItems.length === 0) {
+        mode = null;
+        releaseCapture(stage, event.pointerId);
+        return;
+      }
+      moveStart = point;
+      mode = "move";
+      dragging.value = true;
+      event.preventDefault();
+      return;
+    }
+
+    // 空白处：非加选时立即取消选择；拖动则进入框选。
+    if (!additive) selection.clearSelection();
+    marqueeStart = point;
+    marqueeCurrent = point;
+    marqueeRect.value = null;
+    mode = "marquee";
+    dragging.value = true;
+    event.preventDefault();
+  }
+
+  function onCanvasPointerMove(event: PointerEvent): void {
+    const point = pointerToArena(event);
+    if (point) broadcastCursor(point);
+    if (!mode) return;
+    if (!moved) {
+      if (Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) < 3) return;
+      moved = true;
+    }
+    const current = room.scene.value;
+    if (!point || !current) return;
+    if (mode === "move") {
+      const minX = Math.min(...moveItems.map((item) => item.startX));
+      const maxX = Math.max(...moveItems.map((item) => item.startX));
+      const minY = Math.min(...moveItems.map((item) => item.startY));
+      const maxY = Math.max(...moveItems.map((item) => item.startY));
+      const dx = clamp(point.x - moveStart.x, -minX, current.arena.width - maxX);
+      const dy = clamp(point.y - moveStart.y, -minY, current.arena.height - maxY);
+      moveDelta = { x: dx, y: dy };
+      previewOffset.value = { x: round1(dx), y: round1(dy) };
+      applyPreviewTransform();
+    } else {
+      marqueeCurrent = point;
+      updateMarqueeRect();
+    }
+  }
+
+  function releaseCapture(stage: HTMLElement, pointerId: number): void {
+    if (stage.hasPointerCapture(pointerId)) stage.releasePointerCapture(pointerId);
+  }
+
+  function onCanvasPointerUp(event: PointerEvent): void {
+    if (!mode) return;
+    const currentMode = mode;
+    const wasMoved = moved;
+    mode = null;
+    dragging.value = false;
+    releaseCapture(event.currentTarget as HTMLElement, event.pointerId);
+
+    if (currentMode === "move") {
+      clearPreviewTransform();
+      previewOffset.value = null;
+      if (wasMoved) {
+        commitMove();
+      } else if (!additive && hitId && selection.selectedObjectIds.value.length > 1) {
+        // 在多选状态里单击某个对象：收窄为只选中它。
+        selection.selectObject(hitId);
+      }
+      hitId = "";
+      return;
+    }
+
+    const hadMarquee = !!marqueeRect.value;
+    marqueeRect.value = null;
+    if (wasMoved && hadMarquee) {
+      const ids = objectsInsideMarquee();
+      if (additive) selection.selectObjects(ids, { additive: true });
+      else selection.selectObjects(ids);
+    }
+  }
+
+  return {
+    dragging,
+    marqueeRect,
+    previewOffset,
+    canDrag,
+    onCanvasPointerDown,
+    onCanvasPointerMove,
+    onCanvasPointerUp,
+    onCanvasPointerLeave,
+  };
+}
+
+export type CanvasDrag = ReturnType<typeof useCanvasDrag>;

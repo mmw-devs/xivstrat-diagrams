@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Scene } from "@xivstrat/diagram-core";
 import { findActiveStepIndex, getSceneDuration, renderSceneSvg } from "@xivstrat/diagram-core";
+import { resolveActorIconUrls } from "../assets";
 
 const props = withDefaults(defineProps<{ scene: Scene | null; showSteps?: boolean }>(), {
   showSteps: true,
@@ -9,6 +10,11 @@ const props = withDefaults(defineProps<{ scene: Scene | null; showSteps?: boolea
 
 const timeMs = ref(0);
 const playing = ref(false);
+const speed = ref(1);
+const loop = ref(false);
+const isFullscreen = ref(false);
+const rootRef = ref<HTMLElement | null>(null);
+const SPEEDS = [0.5, 1, 1.5, 2];
 let raf = 0;
 let lastTick = 0;
 
@@ -16,7 +22,10 @@ const duration = computed(() => (props.scene ? getSceneDuration(props.scene) : 0
 
 const svg = computed(() => {
   if (!props.scene) return "";
-  return renderSceneSvg(props.scene, timeMs.value, { ariaLabel: props.scene.title ?? "站位图" });
+  return renderSceneSvg(props.scene, timeMs.value, {
+    ariaLabel: props.scene.title ?? "站位图",
+    roleIconUrls: resolveActorIconUrls,
+  });
 });
 
 const sortedSteps = computed(() => {
@@ -54,8 +63,14 @@ function tick(now: number): void {
   if (!playing.value) return;
   const delta = Math.min(100, now - lastTick);
   lastTick = now;
-  const next = timeMs.value + delta;
+  const next = timeMs.value + delta * speed.value;
   if (next >= duration.value) {
+    if (loop.value && duration.value > 0) {
+      timeMs.value = next % duration.value;
+      lastTick = now;
+      raf = requestAnimationFrame(tick);
+      return;
+    }
     timeMs.value = duration.value;
     stop();
     return;
@@ -92,6 +107,59 @@ function jumpToStep(index: number): void {
   seekTo(step.atMs);
 }
 
+function stepPrev(): void {
+  const target = Math.max(0, activeStepIndex.value <= 0 ? 0 : activeStepIndex.value - 1);
+  jumpToStep(target);
+}
+
+function stepNext(): void {
+  if (sortedSteps.value.length === 0) return;
+  const target =
+    activeStepIndex.value < 0
+      ? 0
+      : Math.min(sortedSteps.value.length - 1, activeStepIndex.value + 1);
+  jumpToStep(target);
+}
+
+function onSpeedChange(event: Event): void {
+  const value = Number((event.target as HTMLSelectElement).value);
+  speed.value = Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+function onLoopChange(event: Event): void {
+  loop.value = (event.target as HTMLInputElement).checked;
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === " ") {
+    event.preventDefault();
+    togglePlay();
+  } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    stepPrev();
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    stepNext();
+  }
+}
+
+async function toggleFullscreen(): Promise<void> {
+  const element = rootRef.value;
+  if (!element) return;
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await element.requestFullscreen();
+  } catch {
+    // 浏览器不允许全屏时保持窗口内播放
+  }
+}
+
+function onFullscreenChange(): void {
+  isFullscreen.value = document.fullscreenElement === rootRef.value;
+}
+
+onMounted(() => document.addEventListener("fullscreenchange", onFullscreenChange));
+
 watch(
   () => props.scene,
   (scene) => {
@@ -109,17 +177,53 @@ watch(duration, (next) => {
   if (timeMs.value > next) timeMs.value = next;
 });
 
-onBeforeUnmount(stop);
+onBeforeUnmount(() => {
+  document.removeEventListener("fullscreenchange", onFullscreenChange);
+  stop();
+});
 </script>
 
 <template>
-  <div class="player">
+  <div
+    ref="rootRef"
+    class="player"
+    tabindex="0"
+    aria-label="播放器（聚焦后可用空格播放/暂停、左右方向键切换步骤）"
+    @keydown.stop="onKeydown"
+  >
     <div v-if="scene" class="stage-wrap" v-html="svg"></div>
     <div v-else class="stage-empty">还没有可播放的场景</div>
 
     <div v-if="scene" class="controls">
       <button class="btn primary" type="button" @click="togglePlay">{{ playing ? "暂停" : "播放" }}</button>
       <button class="btn" type="button" @click="restart">回到开头</button>
+      <button
+        class="btn"
+        type="button"
+        :disabled="sortedSteps.length === 0"
+        title="上一步（方向键 ←）"
+        @click="stepPrev"
+      >上一步</button>
+      <button
+        class="btn"
+        type="button"
+        :disabled="sortedSteps.length === 0"
+        title="下一步（方向键 →）"
+        @click="stepNext"
+      >下一步</button>
+      <label class="speed-label">
+        速度
+        <select class="input small" :value="speed" aria-label="播放速度" @change="onSpeedChange">
+          <option v-for="item in SPEEDS" :key="item" :value="item">{{ item }}×</option>
+        </select>
+      </label>
+      <label class="loop-label">
+        <input type="checkbox" :checked="loop" @change="onLoopChange" />
+        循环
+      </label>
+      <button class="btn" type="button" @click="toggleFullscreen">
+        {{ isFullscreen ? "退出全屏" : "全屏" }}
+      </button>
       <span class="mono time">{{ formatTime(timeMs) }} / {{ formatTime(duration) }}</span>
       <input
         class="timeline"
@@ -154,11 +258,19 @@ onBeforeUnmount(stop);
       </div>
       <p v-if="activeStep?.description" class="step-desc">{{ activeStep.description }}</p>
     </div>
+    <p class="muted player-hint">点击播放器后可按空格播放/暂停，或用 ← / → 在上一步、下一步之间切换。</p>
   </div>
 </template>
 
 <style scoped>
-.player { display: flex; flex-direction: column; gap: 12px; }
+.player { display: flex; flex-direction: column; gap: 12px; outline: none; }
+.player:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: 8px; }
+.player:fullscreen { padding: 20px; background: var(--bg, #ffffff); overflow: auto; gap: 16px; }
+.player:fullscreen .stage-wrap { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+.player:fullscreen .stage-wrap :deep(svg) { max-height: calc(100vh - 150px); width: auto; max-width: 100%; }
+.speed-label, .loop-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.speed-label select { padding: 3px 4px; font-size: 12px; }
+.player-hint { font-size: 11px; margin: 0; }
 .stage-empty { border: 1px dashed var(--border); border-radius: 12px; padding: 60px 20px; text-align: center; color: var(--muted); }
 .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .time { font-size: 12px; color: var(--muted); min-width: 94px; text-align: center; }

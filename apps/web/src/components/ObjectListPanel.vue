@@ -1,0 +1,115 @@
+<script setup lang="ts">
+import type { Tone } from "@xivstrat/diagram-core";
+import { TONES } from "@xivstrat/diagram-core";
+import { ACTOR_ROLE_OPTIONS, resolveActorIconUrls } from "../assets";
+import { TONE_LABELS } from "../composables/editorLabels";
+import { objectDisplay, objectKindLabel } from "../composables/editorLabels";
+import { useEditorContext } from "../composables/editorContext";
+import PanelBox from "./PanelBox.vue";
+
+const editor = useEditorContext();
+const {
+  objects,
+  selectedObjectIds,
+  selectObject,
+  objectAddOpen,
+  newKind,
+  newLabel,
+  newTone,
+  addObjectFromForm,
+} = editor;
+
+function onObjectClick(event: MouseEvent, objectId: string): void {
+  selectObject(objectId, {
+    additive: event.shiftKey || event.metaKey || event.ctrlKey,
+  });
+}
+
+function onKindChange(event: Event): void {
+  newKind.value = (event.target as HTMLSelectElement).value;
+}
+
+function onLabelInput(event: Event): void {
+  newLabel.value = (event.target as HTMLInputElement).value;
+}
+
+function onToneChange(event: Event): void {
+  newTone.value = (event.target as HTMLSelectElement).value as Tone | "";
+}
+</script>
+
+<template>
+  <PanelBox class="object-panel" :title="`对象（${objects.length}）`">
+    <template #actions>
+      <button class="btn small" type="button" @click="objectAddOpen = !objectAddOpen">
+        {{ objectAddOpen ? "收起添加" : "+ 添加对象" }}
+      </button>
+    </template>
+
+    <div v-if="objectAddOpen" class="add-box">
+      <label class="field">
+        类型
+        <select class="input" :value="newKind" @change="onKindChange">
+          <option v-for="option in ACTOR_ROLE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+          <option value="circle">圆形</option>
+          <option value="ring">环形</option>
+          <option value="sector">扇形</option>
+          <option value="line">线段</option>
+          <option value="label">文字</option>
+        </select>
+      </label>
+      <label class="field">
+        显示名称（可选，最多 16 字）
+        <input
+          class="input"
+          maxlength="16"
+          placeholder="例如 MT"
+          :value="newLabel"
+          @input="onLabelInput"
+        />
+      </label>
+      <label class="field">
+        颜色语义
+        <select class="input" :value="newTone" @change="onToneChange">
+          <option value="">默认</option>
+          <option v-for="tone in TONES" :key="tone" :value="tone">{{ TONE_LABELS[tone] }}</option>
+        </select>
+      </label>
+      <p class="muted">新对象会出现在当前选中的关键帧。如果当前不是第一帧，它在更早的帧里是隐藏的。</p>
+      <button class="btn primary small" type="button" @click="addObjectFromForm">添加到当前关键帧</button>
+    </div>
+
+    <div class="object-list">
+      <button
+        v-for="object in objects"
+        :key="object.id"
+        type="button"
+        class="object-item"
+        :class="{ selected: selectedObjectIds.includes(object.id) }"
+        @click="onObjectClick($event, object.id)"
+      >
+        <img
+          v-if="object.kind === 'actor' && resolveActorIconUrls(object.role)?.[0]"
+          class="object-icon"
+          :src="resolveActorIconUrls(object.role)?.[0]"
+          alt=""
+          draggable="false"
+        />
+        <span class="tag">{{ objectKindLabel(object) }}</span>
+        <span class="grow object-name">{{ objectDisplay(object) }}</span>
+        <span class="muted mono object-id">{{ object.id }}</span>
+      </button>
+    </div>
+  </PanelBox>
+</template>
+
+<style scoped>
+.add-box { border: 1px dashed var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; background: var(--surface-soft); }
+.object-list { display: flex; flex-direction: column; gap: 4px; max-height: 250px; overflow: auto; }
+.object-item { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 5px 6px; cursor: pointer; font-size: 13px; }
+.object-item:hover { background: var(--surface-soft); }
+.object-item.selected { background: var(--accent-soft); border-color: var(--accent-border); }
+.object-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.object-id { font-size: 10px; flex-shrink: 0; max-width: 72px; overflow: hidden; text-overflow: ellipsis; }
+.object-icon { width: 20px; height: 20px; object-fit: contain; flex-shrink: 0; }
+</style>

@@ -16,11 +16,13 @@ import {
   planRemoveKeyframe,
   planRemoveObject,
   planRemoveStep,
+  planReorderSteps,
   planUpdateStep,
   readScene,
   removeKeyframe,
   removeObject,
   removeStep,
+  reorderSteps,
   syncScene,
   updateKeyframeTime,
   updateStep,
@@ -544,6 +546,18 @@ export function createApp(options: AppOptions): App {
         const plan = planUpdateStep(current, op.stepId, patch);
         if (!plan.ok) throw new HttpError(422, "invalid_edit", "修改步骤后场景未通过校验", plan.issues);
         if (!updateStep(room.doc, op.stepId, patch, { origin: "server-structure" })) throw conflict();
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+
+      if (op.type === "reorder-steps") {
+        const stepIds = op.stepIds;
+        if (!Array.isArray(stepIds) || stepIds.some((item) => typeof item !== "string")) {
+          throw new HttpError(400, "invalid_op", "重排步骤的参数不完整");
+        }
+        const plan = planReorderSteps(current, stepIds as string[]);
+        if (!plan.ok) throw new HttpError(422, "invalid_edit", "重排步骤后场景未通过校验", plan.issues);
+        if (!reorderSteps(room.doc, stepIds as string[], { origin: "server-structure" })) throw conflict();
         sendJson(response, 200, { ok: true });
         return;
       }

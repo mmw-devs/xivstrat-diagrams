@@ -330,7 +330,7 @@ test("无编辑令牌的连接只能看不能改，编辑令牌可以轮换", as
   }, 3000, "rotated editor save");
 });
 
-test("在线状态在成员之间同步，断开后清理", async (t) => {
+test("在线状态在成员之间同步（含光标、选中对象与所在关键帧），断开后清理", async (t) => {
   const { baseUrl } = await setup(t);
   const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
   const { id, editToken } = created.body;
@@ -343,12 +343,22 @@ test("在线状态在成员之间同步，断开后清理", async (t) => {
     await bob.close();
   });
 
-  alice.setLocalAwareness({ user: { name: "Alice", color: "#1f8a70" } });
+  alice.setLocalAwareness({
+    user: { name: "Alice", color: "#1f8a70" },
+    presence: { keyframeId: "k1", selectedObjectIds: ["a", "b"], cursor: { x: 400, y: 300 } },
+  });
   bob.setLocalAwareness({ user: { name: "Bob", color: "#c97a2b" } });
   await waitFor(() => {
     const states = Array.from(bob.awareness.getStates().values());
-    return states.some((state) => state.user?.name === "Alice");
-  }, 3000, "alice awareness visible to bob");
+    return states.some(
+      (state) =>
+        state.user?.name === "Alice" &&
+        state.presence?.keyframeId === "k1" &&
+        state.presence?.selectedObjectIds?.length === 2 &&
+        state.presence?.cursor?.x === 400 &&
+        state.presence?.cursor?.y === 300,
+    );
+  }, 3000, "alice awareness with presence visible to bob");
 
   const aliceId = alice.doc.clientID;
   await alice.close();
@@ -737,6 +747,40 @@ test("对象与步骤的结构性操作由服务端按最新文档应用", async
   assert.equal(scene.objects.some((item: { id: string }) => item.id === "o_new"), false);
   assert.equal(scene.keyframes.every((item: { objectId?: string }) => item.objectId === undefined), true);
   assert.equal(scene.steps.some((item: { id: string }) => item.id === "s_new"), false);
+});
+
+test("步骤重排由服务端分配时间槽并校验", async (t) => {
+  const { baseUrl } = await setup(t);
+  const initialScene = baseScene();
+  initialScene.steps = [
+    { id: "s1", title: "一", atMs: 0 },
+    { id: "s2", title: "二", atMs: 500 },
+    { id: "s3", title: "三", atMs: 2000 },
+  ];
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: initialScene });
+  const { id, editToken } = created.body;
+  const reordered = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "reorder-steps", stepIds: ["s3", "s1", "s2"] } },
+    editToken,
+  );
+  assert.equal(reordered.status, 200);
+  await waitFor(async () => (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.version === 2, 3000, "step reorder saved");
+  const scene = (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.scene;
+  assert.deepEqual(
+    scene.steps.map((step: { id: string; atMs: number }) => [step.id, step.atMs]),
+    [["s3", 0], ["s1", 500], ["s2", 2000]],
+  );
+  const invalid = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "reorder-steps", stepIds: ["s1", "s2"] } },
+    editToken,
+  );
+  assert.equal(invalid.status, 422);
 });
 
 test("服务端删除对象会清理所有关键帧中的状态与过渡", async (t) => {

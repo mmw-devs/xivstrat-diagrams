@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { Issue, Scene } from "@xivstrat/diagram-core";
 import { validateScene } from "@xivstrat/diagram-core";
 import { readScene } from "@xivstrat/diagram-editor";
-import { ApiError, getScene, getVersion } from "../api";
+import { ApiError, getScene, getVersion, type SceneView } from "../api";
 import PlayerPanel from "../components/PlayerPanel.vue";
 import { connectRoom, readMembers, setLocalAwareness, type MemberInfo, type RoomConnection } from "../realtime";
 import { getName } from "../storage";
@@ -18,11 +18,22 @@ const synced = ref(props.version === undefined);
 const invalidIssues = ref<Issue[]>([]);
 const members = ref<MemberInfo[]>([]);
 const copied = ref("");
+const usingPolling = ref(false);
 const pageUrl = computed(() => window.location.href);
 const fixedVersion = computed(() => props.version !== undefined);
+const liveStatus = computed(() => {
+  if (synced.value) return "实时预览中";
+  if (connection.value === "connected") return "正在同步场景…";
+  if (usingPolling.value) return "实时连接中断，已改用定时刷新";
+  return "正在连接实时房间…";
+});
+
+const POLL_MS = 5000;
 
 let room: RoomConnection | null = null;
 let versionTimer = 0;
+let disposed = false;
+let polling = false;
 
 function applyDoc(): void {
   if (!room) return;
@@ -32,6 +43,19 @@ function applyDoc(): void {
   if (validation.ok) {
     scene.value = validation.scene;
     invalidIssues.value = [];
+    error.value = "";
+  } else {
+    invalidIssues.value = validation.issues;
+  }
+}
+
+function applyView(view: SceneView): void {
+  version.value = view.version;
+  const validation = validateScene(view.scene);
+  if (validation.ok) {
+    scene.value = validation.scene;
+    invalidIssues.value = [];
+    error.value = "";
   } else {
     invalidIssues.value = validation.issues;
   }
@@ -51,6 +75,22 @@ async function refreshVersion(): Promise<void> {
   }
 }
 
+/** 实时房间没连上或断线时，用 HTTP 定时拉取同一份服务端草稿作为兜底。 */
+async function pollScene(): Promise<void> {
+  if (fixedVersion.value || polling || disposed) return;
+  polling = true;
+  try {
+    const view = await getScene(props.id);
+    if (disposed || fixedVersion.value) return;
+    applyView(view);
+    usingPolling.value = true;
+  } catch {
+    // 保留当前画面；只有还没有任何场景时，初始读取的错误卡才继续可见。
+  } finally {
+    polling = false;
+  }
+}
+
 async function copyLink(): Promise<void> {
   try {
     await navigator.clipboard.writeText(pageUrl.value);
@@ -61,24 +101,7 @@ async function copyLink(): Promise<void> {
   window.setTimeout(() => (copied.value = ""), 2500);
 }
 
-onMounted(async () => {
-  try {
-    if (props.version !== undefined) {
-      const fixed = await getVersion(props.id, props.version);
-      const validation = validateScene(fixed.scene);
-      if (!validation.ok) throw new Error("这个版本未通过校验");
-      scene.value = validation.scene;
-      version.value = fixed.version;
-      return;
-    }
-    const view = await getScene(props.id);
-    version.value = view.version;
-    if (!scene.value) scene.value = validateScene(view.scene).ok ? view.scene : null;
-  } catch (err) {
-    error.value = err instanceof ApiError ? err.message : err instanceof Error ? err.message : "读取场景失败";
-    return;
-  }
-
+function connectLive(): void {
   room = connectRoom(props.id, null);
   setLocalAwareness(room.provider, { name: getName(), role: "viewer" });
   refreshMembers();
@@ -89,21 +112,60 @@ onMounted(async () => {
   room.provider.on("connection-close", () => {
     connection.value = "closed";
     synced.value = false;
+    void pollScene();
   });
   room.provider.on("sync", (isSynced: boolean) => {
     synced.value = isSynced;
     if (isSynced) {
+      usingPolling.value = false;
       applyDoc();
       void refreshVersion();
     }
   });
   room.doc.on("update", applyDoc);
+}
+
+function memberFrame(member: MemberInfo): string {
+  const current = scene.value;
+  if (member.role !== "editor" || !current || !member.keyframeId) return "";
+  const index = current.keyframes.findIndex((keyframe) => keyframe.id === member.keyframeId);
+  return index < 0 ? "" : `关键帧 ${index + 1}`;
+}
+
+onMounted(async () => {
+  if (props.version !== undefined) {
+    try {
+      const fixed = await getVersion(props.id, props.version);
+      const validation = validateScene(fixed.scene);
+      if (!validation.ok) throw new Error("这个版本未通过校验");
+      scene.value = validation.scene;
+      version.value = fixed.version;
+    } catch (err) {
+      error.value = err instanceof ApiError ? err.message : err instanceof Error ? err.message : "读取场景失败";
+    }
+    return;
+  }
+
+  try {
+    const view = await getScene(props.id);
+    if (disposed) return;
+    applyView(view);
+  } catch (err) {
+    if (disposed) return;
+    error.value = err instanceof ApiError ? err.message : err instanceof Error ? err.message : "读取场景失败";
+  }
+  if (disposed) return;
+
+  // 即使首次 HTTP 读取失败也继续连实时房间，房间给出合法草稿时仍可观看。
+  connectLive();
   versionTimer = window.setInterval(() => {
     if (synced.value) void refreshVersion();
-  }, 10000);
+    else void pollScene();
+  }, POLL_MS);
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   window.clearInterval(versionTimer);
   if (room) {
     room.provider.awareness.off("change", refreshMembers);
@@ -130,9 +192,7 @@ onBeforeUnmount(() => {
               <span class="muted">此版本不会随后续编辑变化</span>
             </template>
             <template v-else>
-              <span class="tag" :class="{ ok: synced, warn: !synced }">
-                {{ synced ? "实时预览中" : connection === "connected" ? "正在同步场景…" : "正在连接实时房间…" }}
-              </span>
+              <span class="tag" :class="{ ok: synced, warn: !synced }">{{ liveStatus }}</span>
               <span v-if="version !== null" class="tag">自动校验版本 v{{ version }}</span>
               <span class="muted">实时预览 · 编辑者继续修改时画面会更新</span>
             </template>
@@ -161,6 +221,7 @@ onBeforeUnmount(() => {
             <div v-for="member in members" :key="member.clientId" class="member">
               <span class="party-dot" :style="{ background: member.color }"></span>
               <span class="grow">{{ member.name }}</span>
+              <span v-if="memberFrame(member)" class="muted">{{ memberFrame(member) }}</span>
               <span class="tag" :class="{ ok: member.role === 'editor' }">{{ member.role === "editor" ? "编辑" : "观看" }}</span>
             </div>
           </div>
