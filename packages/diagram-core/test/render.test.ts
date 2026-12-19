@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  SCENE_VERSION,
   parseScene,
   renderSceneSvg,
   validateScene,
@@ -40,11 +41,11 @@ test("渲染：线性过渡中角色坐标随采样时刻变化", () => {
 
 test("渲染：文本被 XML 转义", () => {
   const scene = parseScene({
-    version: "diagram/0.1",
+    version: SCENE_VERSION,
     arena: { width: 200, height: 200 },
     objects: [
       { id: "note", kind: "label", text: "<b>&\"x\"</b>" },
-      { id: "player", kind: "actor", role: "player", label: "<A>" },
+      { id: "player", kind: "actor", role: "tank", label: "<A>" },
     ],
     keyframes: [
       {
@@ -62,7 +63,7 @@ test("渲染：文本被 XML 转义", () => {
 
 test("渲染：覆盖全部图元、背景素材与箭头线", () => {
   const scene = parseScene({
-    version: "diagram/0.1",
+    version: SCENE_VERSION,
     title: "图元全集",
     arena: {
       width: 400,
@@ -151,4 +152,51 @@ test("渲染：示例场景的关键步骤画面正确", () => {
   assert.match(locked, /data-id="MT"><circle cx="91.5" cy="275.5"/);
   const stacked = renderSceneSvg(scene, 8000);
   assert.match(stacked, /data-id="MT"><circle cx="226.5" cy="275"/);
+});
+
+test("渲染：角色图标按回调返回的地址绘制并带可选标签", () => {
+  const scene = parseScene({
+    version: SCENE_VERSION,
+    arena: { width: 200, height: 200 },
+    objects: [
+      { id: "tank", kind: "actor", role: "tank", label: "MT" },
+      { id: "boss", kind: "actor", role: "boss" },
+      { id: "waymark", kind: "actor", role: "waymark", label: "1" },
+      { id: "marker", kind: "actor", role: "marker", label: "P" },
+    ],
+    keyframes: [
+      {
+        id: "k0",
+        atMs: 0,
+        states: {
+          tank: { x: 50, y: 50 },
+          boss: { x: 150, y: 50 },
+          waymark: { x: 50, y: 150 },
+          marker: { x: 150, y: 150 },
+        },
+      },
+    ],
+  });
+
+  const urls: Record<string, string[]> = {
+    tank: ["https://example.test/role/tank.png"],
+    boss: ["https://example.test/role/boss.png"],
+  };
+  const svg = renderSceneSvg(scene, 0, { roleIconUrls: (role) => urls[role] });
+  assert.match(
+    svg,
+    /data-id="tank"><image href="https:\/\/example\.test\/role\/tank\.png" x="37" y="37" width="26" height="26"/,
+  );
+  assert.match(svg, />MT<\/text>/);
+  assert.match(svg, /data-id="boss"><image href="https:\/\/example\.test\/role\/boss\.png" x="128" y="28" width="44" height="44"/);
+  assert.match(svg, /data-id="waymark"><polygon/);
+  assert.match(svg, /data-id="marker"><circle/);
+  assert.doesNotMatch(svg, /data-id="boss"><circle/);
+
+  // 回调没有返回地址时退回圆形 / 标点，且角色不会默认显示 id 作为文字。
+  const fallback = renderSceneSvg(scene, 0);
+  assert.doesNotMatch(fallback, /<image /);
+  assert.match(fallback, /data-id="tank"><circle/);
+  assert.doesNotMatch(fallback, /data-id="tank">.*>tank</);
+  assert.match(fallback, /data-id="boss"><circle cx="150" cy="50" r="22"/);
 });

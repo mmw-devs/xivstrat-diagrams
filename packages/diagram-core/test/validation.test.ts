@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   SCENE_RULES,
+  SCENE_VERSION,
   SceneValidationError,
   parseScene,
   renderSceneJsonSchema,
@@ -38,11 +39,36 @@ test("示例场景（双组换边）通过校验并保留 9 个对象、5 个步
   assert.equal(result.scene.keyframes.at(-1)?.atMs, 8000);
 });
 
+test("旧版 diagram/0.1 可读取：player 映射为 any 并升级版本", () => {
+  const legacy = {
+    version: "diagram/0.1",
+    arena: { width: 200, height: 200 },
+    objects: [{ id: "a", kind: "actor", role: "player", label: "A" }],
+    keyframes: [{ id: "k0", atMs: 0, states: { a: { x: 20, y: 20 } } }],
+  };
+  const result = validateScene(legacy);
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.scene.version, SCENE_VERSION);
+    assert.equal(result.scene.objects[0]?.kind, "actor");
+    assert.equal((result.scene.objects[0] as { role: string }).role, "any");
+  }
+});
+
 test("结构校验拒绝未知字段、错误版本与非法 ID", () => {
   assert.ok(failingCodes(mutated((scene) => (scene.extra = 1))).includes("schema"));
   assert.ok(failingCodes(mutated((scene) => (scene.version = "swap-demo/1"))).includes("schema"));
   assert.ok(
     failingCodes(mutated((scene) => (scene.objects[0].id = "bad id"))).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(mutated((scene) => (scene.objects[0].role = "player"))).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(mutated((scene) => (scene.objects[0].role = "dps-healer"))).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(mutated((scene) => (scene.objects[0].role = "tank-dps"))).includes("schema"),
   );
   assert.ok(
     failingCodes(mutated((scene) => (scene.keyframes[0].atMs = 10))).includes(
@@ -239,7 +265,7 @@ test("场景 JSON Schema 由 Zod 生成，包含版本、必填项与严格对�
   };
   assert.equal(schema.type, "object");
   assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
-  assert.equal(schema.properties.version.const, "diagram/0.1");
+  assert.equal(schema.properties.version.const, "diagram/0.2");
   assert.equal(schema.additionalProperties, false);
   assert.deepEqual([...schema.required].sort(), ["arena", "keyframes", "objects", "version"]);
   assert.equal(schema.properties.objects.minItems, 1);

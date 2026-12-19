@@ -1,7 +1,27 @@
+import { allAssets } from "@mmw-devs/xivstrat-reference";
 import { z } from "zod";
 
 /** 场景格式版本。格式发生不兼容变更时提升版本号，并同步旧版本读取测试。 */
-export const SCENE_VERSION = "diagram/0.1" as const;
+export const SCENE_VERSION = "diagram/0.2" as const;
+
+/**
+ * 素材仓库 role 类别里适合单个 actor 的内容键（含退役条目，保证旧场景仍可读取）。
+ * 双职能组合记录（如 tank-dps）带两张图标，不代表一个 actor 的单一职能，不接入。
+ * actor.role 直接存这里的内容键，对应的图标由宿主通过素材仓库解析。
+ */
+const materialRoleKeys: string[] = allAssets
+  .filter((asset) => asset.kind === "role" && asset.icons.length === 1)
+  .map((asset) => asset.key);
+
+export const MATERIAL_ROLE_KEYS: readonly string[] = materialRoleKeys;
+
+/** actor.role 的完整取值：素材库角色键，加上尚未进入素材库的标点与标记。 */
+export const ACTOR_ROLES: [string, ...string[]] = [
+  materialRoleKeys[0] ?? "any",
+  ...materialRoleKeys.slice(1),
+  "waymark",
+  "marker",
+];
 
 export const TONES = [
   "team-a",
@@ -34,7 +54,7 @@ const objectBase = {
 const actorSchema = z.strictObject({
   ...objectBase,
   kind: z.literal("actor"),
-  role: z.enum(["player", "boss", "waymark", "marker"]),
+  role: z.enum(ACTOR_ROLES),
   size: z.number().positive().optional(),
 });
 

@@ -1,5 +1,5 @@
 {
-  "version": "diagram/0.1",
+  "version": "diagram/0.2",
   "title": "双组换边（示例数据）",
   "arena": {
     "width": 600,
@@ -14,14 +14,14 @@
       "tone": "danger",
       "layer": 1
     },
-    { "id": "MT", "kind": "actor", "role": "player", "tone": "team-a" },
-    { "id": "H1", "kind": "actor", "role": "player", "tone": "team-a" },
-    { "id": "D1", "kind": "actor", "role": "player", "tone": "team-a" },
-    { "id": "D3", "kind": "actor", "role": "player", "tone": "team-a" },
-    { "id": "ST", "kind": "actor", "role": "player", "tone": "team-b" },
-    { "id": "H2", "kind": "actor", "role": "player", "tone": "team-b" },
-    { "id": "D2", "kind": "actor", "role": "player", "tone": "team-b" },
-    { "id": "D4", "kind": "actor", "role": "player", "tone": "team-b" }
+    { "id": "MT", "kind": "actor", "role": "tank", "tone": "team-a" },
+    { "id": "H1", "kind": "actor", "role": "healer", "tone": "team-a" },
+    { "id": "D1", "kind": "actor", "role": "dps", "tone": "team-a" },
+    { "id": "D3", "kind": "actor", "role": "dps", "tone": "team-a" },
+    { "id": "ST", "kind": "actor", "role": "tank", "tone": "team-b" },
+    { "id": "H2", "kind": "actor", "role": "healer", "tone": "team-b" },
+    { "id": "D2", "kind": "actor", "role": "dps", "tone": "team-b" },
+    { "id": "D4", "kind": "actor", "role": "dps", "tone": "team-b" }
   ],
   "keyframes": [
     {

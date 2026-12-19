@@ -1,4 +1,4 @@
-import type { Scene, SceneState, Transition } from "@xivstrat/diagram-core";
+import { SCENE_VERSION, type Scene, type SceneState, type Transition } from "@xivstrat/diagram-core";
 
 const positionsStart: Record<string, [number, number]> = {
   MT: [300, 420],
@@ -35,7 +35,7 @@ export function createStarterScene(): Scene {
   const transitions: Record<string, Transition> = {};
   for (const id of ids) transitions[id] = { mode: "linear" };
   return {
-    version: "diagram/0.1",
+    version: SCENE_VERSION,
     title: "未命名场景",
     arena: { width: 600, height: 600 },
     objects: [
@@ -43,7 +43,7 @@ export function createStarterScene(): Scene {
       ...ids.map((id) => ({
         id,
         kind: "actor" as const,
-        role: "player" as const,
+        role: id.startsWith("MT") || id.startsWith("ST") ? "tank" : id.startsWith("H") ? "healer" : "dps",
         tone: id.startsWith("ST") || id === "D2" || id === "D4" || id === "H2" ? ("team-b" as const) : ("team-a" as const),
       })),
     ],

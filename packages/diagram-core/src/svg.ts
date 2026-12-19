@@ -29,6 +29,11 @@ export const TONE_STYLES: Record<Tone, ToneStyle> = {
 export interface RenderOptions {
   /** 按素材 ID 解析可访问的图片地址；缺省时不渲染背景图。 */
   assetUrl?: (assetId: string) => string | undefined;
+  /**
+   * 按 actor 的 role 值解析图标地址列表。
+   * 由宿主用素材仓库的注册表解析；缺省或没有地址时退回绘制圆形 / 标点。
+   */
+  roleIconUrls?: (role: string) => readonly string[] | undefined;
   ariaLabel?: string;
 }
 
@@ -75,7 +80,7 @@ export function renderFrameSvg(
   for (const { object } of ordered) {
     const pose = frame.poses[object.id];
     if (!pose || !pose.visible) continue;
-    parts.push(`<g data-id="${esc(object.id)}">${renderObject(object, pose)}</g>`);
+    parts.push(`<g data-id="${esc(object.id)}">${renderObject(object, pose, options)}</g>`);
   }
 
   parts.push("</svg>");
@@ -89,46 +94,82 @@ function effectiveLayer(object: SceneObject): number {
   return 30;
 }
 
-function renderObject(object: SceneObject, pose: Pose): string {
-  if (object.kind === "actor") return renderActor(object, pose);
+function renderObject(object: SceneObject, pose: Pose, options: RenderOptions): string {
+  if (object.kind === "actor") return renderActor(object, pose, options);
   if (object.kind === "label") return renderLabel(object, pose);
   return renderShape(object, pose);
 }
 
-function renderActor(object: ActorObject, pose: Pose): string {
-  const tone: Tone =
-    object.tone ??
-    (object.role === "player"
-      ? "team-a"
-      : object.role === "boss"
-        ? "boss"
-        : object.role === "waymark"
-          ? "warning"
-          : "neutral");
-  const style = TONE_STYLES[tone];
+function renderActor(object: ActorObject, pose: Pose, options: RenderOptions): string {
+  const icons = (options.roleIconUrls?.(object.role) ?? []).filter(
+    (url) => typeof url === "string" && url.length > 0,
+  );
+  if (icons.length > 0) return renderActorIcons(object, pose, icons);
+  return renderActorShape(object, pose);
+}
+
+function renderActorIcons(object: ActorObject, pose: Pose, icons: readonly string[]): string {
   const { x, y } = pose;
-  const label = object.label ?? (object.role === "player" || object.role === "waymark" ? object.id : undefined);
-  const text = label
-    ? textElement(label, x, y, { size: 11, fill: style.text, weight: 700 })
+  const size = object.size ?? actorDefaultSize(object.role);
+  const edge = size * 2;
+  const gap = icons.length > 1 ? size * 0.15 : 0;
+  const totalWidth = icons.length * edge + (icons.length - 1) * gap;
+  const left = x - totalWidth / 2;
+  const top = y - edge / 2;
+  const images = icons
+    .map(
+      (url, index) =>
+        `<image href="${esc(url)}" x="${num(left + index * (edge + gap))}" y="${num(top)}" width="${num(edge)}" height="${num(edge)}" preserveAspectRatio="xMidYMid meet"/>`,
+    )
+    .join("");
+  const label = object.label
+    ? textElement(object.label, x, y + edge / 2 + 10, {
+        size: 11,
+        fill: "#334155",
+        weight: 600,
+        halo: true,
+      })
     : "";
+  return `${images}${label}`;
+}
+
+function actorDefaultSize(role: string): number {
+  return role === "boss" || role === "enemy-level1" ? 22 : 13;
+}
+
+function defaultActorTone(role: string): Tone {
+  if (role === "boss" || role === "enemy-level1") return "boss";
+  if (role === "waymark") return "warning";
+  if (role === "marker") return "neutral";
+  return "team-a";
+}
+
+function renderActorShape(object: ActorObject, pose: Pose): string {
+  const style = TONE_STYLES[object.tone ?? defaultActorTone(object.role)];
+  const { x, y } = pose;
 
   if (object.role === "waymark") {
     const half = object.size ?? 12;
+    const label = object.label ?? object.id;
+    const text = label
+      ? textElement(label, x, y, { size: 11, fill: style.text, weight: 700 })
+      : "";
     const diamond = `${num(x)},${num(y - half)} ${num(x + half)},${num(y)} ${num(x)},${num(y + half)} ${num(x - half)},${num(y)}`;
     return `<polygon points="${diamond}" fill="${style.fill}" fill-opacity="1" stroke="${style.stroke}" stroke-width="1.5"/>${text}`;
   }
 
-  const radius = object.size ?? (object.role === "player" ? 13 : object.role === "boss" ? 22 : 4);
+  const radius = object.size ?? (object.role === "marker" ? 4 : actorDefaultSize(object.role));
   const circle = `<circle cx="${num(x)}" cy="${num(y)}" r="${num(radius)}" fill="${style.fill}" fill-opacity="1" stroke="${style.stroke}" stroke-width="${object.role === "marker" ? 0 : 2}"/>`;
-  if (object.role === "marker" && label) {
-    return `${circle}${textElement(label, x, y - radius - 9, {
+  if (!object.label) return circle;
+  if (object.role === "marker") {
+    return `${circle}${textElement(object.label, x, y - radius - 9, {
       size: 11,
       fill: "#334155",
       weight: 600,
       halo: true,
     })}`;
   }
-  return `${circle}${text}`;
+  return `${circle}${textElement(object.label, x, y, { size: 11, fill: style.text, weight: 700 })}`;
 }
 
 function renderLabel(object: LabelObject, pose: Pose): string {
