@@ -87,7 +87,7 @@ test("在后续关键帧添加对象时首帧隐藏、目标帧出现", () => {
   const doc = createSceneDoc(baseScene());
   const added = addObject(
     doc,
-    { id: "c", kind: "actor", role: "player", label: "C", tone: "team-a" },
+    { id: "c", kind: "actor", role: "any", label: "C", tone: "team-a" },
     { x: 100, y: 60 },
     { keyframeId: "k2", origin: "user-a" },
   );

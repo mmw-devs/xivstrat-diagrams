@@ -1,4 +1,6 @@
 export {
+  ACTOR_ROLES,
+  MATERIAL_ROLE_KEYS,
   SCENE_VERSION,
   TONES,
   arenaSchema,

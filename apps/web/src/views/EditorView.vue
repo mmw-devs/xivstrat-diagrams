@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { Scene, SceneObject, SceneState, Tone, Transition } from "@xivstrat/diagram-core";
-import { SCENE_VERSION, TONES, getSceneDuration, renderSceneSvg, sampleScene, validateScene } from "@xivstrat/diagram-core";
+import { ACTOR_ROLES, SCENE_VERSION, TONES, getSceneDuration, renderSceneSvg, sampleScene, validateScene } from "@xivstrat/diagram-core";
 import type { Issue } from "@xivstrat/diagram-core";
 import {
   createUndoManager,
@@ -25,6 +25,7 @@ import {
 import type { Step } from "@xivstrat/diagram-core";
 import type { UndoManager } from "yjs";
 import { ApiError, applyStructure, getScene, verifyEditToken } from "../api";
+import { ACTOR_ROLE_OPTIONS, actorRoleLabel, resolveActorIconUrls } from "../assets";
 import { navigate, parseHashToken } from "../navigation";
 import {
   connectRoom,
@@ -40,8 +41,6 @@ import {
   saveEditToken,
   setName,
 } from "../storage";
-
-type NewKind = "player" | "boss" | "waymark" | "marker" | "circle" | "ring" | "sector" | "line" | "label";
 
 const props = defineProps<{ id: string }>();
 
@@ -70,7 +69,7 @@ const savedAt = ref("");
 const draftRaw = ref<unknown>(null);
 const pendingSelectKeyframeId = ref("");
 
-const newKind = ref<NewKind>("player");
+const newKind = ref("any");
 const newLabel = ref("");
 const newTone = ref<Tone | "">("team-a");
 const objectAddOpen = ref(false);
@@ -178,6 +177,7 @@ const canvasSvg = computed(() => {
   if (!scene.value) return "";
   return renderSceneSvg(scene.value, selectedKeyframe.value?.atMs ?? 0, {
     ariaLabel: scene.value.title ?? "站位图",
+    roleIconUrls: resolveActorIconUrls,
   });
 });
 
@@ -320,23 +320,8 @@ function formatMs(ms: number): string {
   return `${Math.round(ms)} ms（${(ms / 1000).toFixed(1)}s）`;
 }
 
-function kindText(kind: NewKind): string {
-  const map: Record<NewKind, string> = {
-    player: "玩家",
-    boss: "首领",
-    waymark: "标点",
-    marker: "标记",
-    circle: "圆形",
-    ring: "环形",
-    sector: "扇形",
-    line: "线段",
-    label: "文字",
-  };
-  return map[kind];
-}
-
 function objectKindLabel(object: SceneObject): string {
-  if (object.kind === "actor") return object.role === "player" ? "玩家" : object.role === "boss" ? "首领" : object.role === "waymark" ? "标点" : "标记";
+  if (object.kind === "actor") return actorRoleLabel(object.role);
   if (object.kind === "label") return "文字";
   return { circle: "圆形", ring: "环形", sector: "扇形", line: "线段" }[object.shape];
 }
@@ -485,33 +470,25 @@ async function addObjectFromForm(): Promise<void> {
   let object: SceneObject;
   const tone = newTone.value || undefined;
   const base = { id, ...(label ? { label } : {}), ...(tone ? { tone } : {}) };
-  switch (newKind.value) {
-    case "player":
-      object = { ...base, kind: "actor", role: "player" };
-      break;
-    case "boss":
-      object = { ...base, kind: "actor", role: "boss" };
-      break;
-    case "waymark":
-      object = { ...base, kind: "actor", role: "waymark" };
-      break;
-    case "marker":
-      object = { ...base, kind: "actor", role: "marker" };
-      break;
-    case "circle":
-      object = { ...base, kind: "shape", shape: "circle", radius: 60 };
-      break;
-    case "ring":
-      object = { ...base, kind: "shape", shape: "ring", innerRadius: 40, outerRadius: 80 };
-      break;
-    case "sector":
-      object = { ...base, kind: "shape", shape: "sector", radius: 70, angle: 90 };
-      break;
-    case "line":
-      object = { ...base, kind: "shape", shape: "line", length: 100, width: 6, arrow: true };
-      break;
-    default:
-      object = { ...base, kind: "label", text: "说明文字" };
+  if ((ACTOR_ROLES as readonly string[]).includes(newKind.value)) {
+    object = { ...base, kind: "actor", role: newKind.value };
+  } else {
+    switch (newKind.value) {
+      case "circle":
+        object = { ...base, kind: "shape", shape: "circle", radius: 60 };
+        break;
+      case "ring":
+        object = { ...base, kind: "shape", shape: "ring", innerRadius: 40, outerRadius: 80 };
+        break;
+      case "sector":
+        object = { ...base, kind: "shape", shape: "sector", radius: 70, angle: 90 };
+        break;
+      case "line":
+        object = { ...base, kind: "shape", shape: "line", length: 100, width: 6, arrow: true };
+        break;
+      default:
+        object = { ...base, kind: "label", text: "说明文字" };
+    }
   }
   const pose: SceneState = {
     x: round1(current.arena.width / 2),
@@ -1145,10 +1122,7 @@ onBeforeUnmount(() => {
             <label class="field">
               类型
               <select v-model="newKind" class="input">
-                <option value="player">玩家</option>
-                <option value="boss">首领</option>
-                <option value="waymark">标点</option>
-                <option value="marker">标记</option>
+                <option v-for="option in ACTOR_ROLE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
                 <option value="circle">圆形</option>
                 <option value="ring">环形</option>
                 <option value="sector">扇形</option>
@@ -1192,8 +1166,8 @@ onBeforeUnmount(() => {
               <button class="btn small danger" type="button" :disabled="objects.length <= 1" @click="removeSelectedObject">删除对象</button>
             </div>
             <label class="field">
-              显示名称（留空则显示 ID）
-              <input class="input" maxlength="16" :value="selectedObject.label ?? ''" placeholder="可选" @change="onLabelChange" />
+              显示名称（可选，最多 16 字）
+              <input class="input" maxlength="16" :value="selectedObject.label ?? ''" placeholder="留空不显示" @change="onLabelChange" />
             </label>
             <div class="two-col">
               <label class="field">
@@ -1213,10 +1187,7 @@ onBeforeUnmount(() => {
               <label class="field">
                 角色
                 <select class="input" :value="actorObject.role" @change="onRoleChange">
-                  <option value="player">玩家</option>
-                  <option value="boss">首领</option>
-                  <option value="waymark">标点</option>
-                  <option value="marker">标记</option>
+                  <option v-for="option in ACTOR_ROLE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
               </label>
               <label class="field">

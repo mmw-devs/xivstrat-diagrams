@@ -19,7 +19,7 @@ test("syncScene 按字段同步合法场景并保留仍存在对象的 Yjs 标�
   doc.on("update", (_update: Uint8Array, origin: unknown) => origins.push(origin));
 
   const target: Scene = {
-    version: "diagram/0.1",
+    version: "diagram/0.2",
     title: "改过的标题",
     arena: {
       width: 300,
@@ -73,10 +73,10 @@ test("syncScene 按字段同步合法场景并保留仍存在对象的 Yjs 标�
 test("syncScene 重复写入相同场景不产生更新，删除可选字段后也能读回", () => {
   const doc = createSceneDoc(baseScene());
   const target: Scene = {
-    version: "diagram/0.1",
+    version: "diagram/0.2",
     arena: { width: 200, height: 200 },
     objects: [
-      { id: "a", kind: "actor", role: "player", label: "A" },
+      { id: "a", kind: "actor", role: "any", label: "A" },
       { id: "z", kind: "shape", shape: "circle", radius: 30, tone: "danger" },
     ],
     keyframes: [

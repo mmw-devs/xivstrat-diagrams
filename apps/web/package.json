@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mmw-devs/xivstrat-reference": "^0.3.0",
     "@xivstrat/diagram-core": "0.1.0",
     "@xivstrat/diagram-editor": "0.1.0",
     "vue": "3.5.48",

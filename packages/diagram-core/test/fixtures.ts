@@ -1,14 +1,14 @@
-import type { Scene } from "../src/index.ts";
+import { SCENE_VERSION, type Scene } from "../src/index.ts";
 
 /** 最小可用场景：两名角色、一个第二帧才出现的圆形危险区，角色在 1s → 2s 直线换位。 */
 export function baseScene(): Scene {
   return {
-    version: "diagram/0.1",
+    version: SCENE_VERSION,
     title: "基础场景",
     arena: { width: 200, height: 200 },
     objects: [
-      { id: "a", kind: "actor", role: "player", label: "A", tone: "team-a" },
-      { id: "b", kind: "actor", role: "player", label: "B", tone: "team-b" },
+      { id: "a", kind: "actor", role: "tank", label: "A", tone: "team-a" },
+      { id: "b", kind: "actor", role: "healer", label: "B", tone: "team-b" },
       { id: "z", kind: "shape", shape: "circle", radius: 30, tone: "danger" },
     ],
     keyframes: [
@@ -52,9 +52,9 @@ export function singleScene(
   steps?: Scene["steps"],
 ): Scene {
   return {
-    version: "diagram/0.1",
+    version: SCENE_VERSION,
     arena: { width: 200, height: 200 },
-    objects: [{ id: "a", kind: "actor", role: "player", label: "A" }],
+    objects: [{ id: "a", kind: "actor", role: "any", label: "A" }],
     keyframes,
     ...(steps ? { steps } : {}),
   };

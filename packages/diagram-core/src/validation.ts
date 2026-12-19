@@ -1,4 +1,4 @@
-import { sceneSchema, type Scene } from "./schema.ts";
+import { SCENE_VERSION, sceneSchema, type Scene } from "./schema.ts";
 
 /**
  * 语义校验规则目录。校验实现只允许使用这里的规则代码，
@@ -65,7 +65,7 @@ export class SceneValidationError extends Error {
  * 避免播放器在作者不知情的情况下播放一份含义不完整的图。
  */
 export function validateScene(input: unknown): ValidationResult {
-  const parsed = sceneSchema.safeParse(input);
+  const parsed = sceneSchema.safeParse(upgradeLegacyScene(input));
   if (!parsed.success) {
     return {
       ok: false,
@@ -85,6 +85,28 @@ export function parseScene(input: unknown): Scene {
   const result = validateScene(input);
   if (!result.ok) throw new SceneValidationError(result.issues);
   return result.scene;
+}
+
+/** 读取旧版 diagram/0.1：把已移除的 player 角色映射为素材库的 any，并升级版本号。 */
+function upgradeLegacyScene(input: unknown): unknown {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
+  const record = input as Record<string, unknown>;
+  if (record.version !== "diagram/0.1") return input;
+  const objects = Array.isArray(record.objects)
+    ? record.objects.map((object) => {
+        if (
+          typeof object === "object" &&
+          object !== null &&
+          !Array.isArray(object) &&
+          (object as Record<string, unknown>).kind === "actor" &&
+          (object as Record<string, unknown>).role === "player"
+        ) {
+          return { ...(object as Record<string, unknown>), role: "any" };
+        }
+        return object;
+      })
+    : record.objects;
+  return { ...record, version: SCENE_VERSION, objects };
 }
 
 function formatPath(path: readonly PropertyKey[]): string {

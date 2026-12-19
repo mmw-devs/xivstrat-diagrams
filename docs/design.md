@@ -13,13 +13,13 @@
 
 一次动作的路径是：作者写一份场景 JSON → `validateScene` 做结构校验（Zod）和语义校验 → 播放器选一个时间 → `sampleScene(scene, timeMs)` 算出该时刻每个对象的完整姿态 → `renderSceneSvg(scene, timeMs)` 输出 SVG 字符串 → 页面显示 SVG。编辑器（尚未实现）以后只改场景 JSON；场景由服务端保存、校验并做在线协作，目标是「无账号、编辑链接即加入、按场景分房间」（见 `docs/architecture.md`）；站点负责嵌入播放器与校验映射关系。
 
-## 格式（`diagram/0.1`）
+## 格式（`diagram/0.2`）
 
 ### 顶层
 
 ```jsonc
 {
-  "version": "diagram/0.1",
+  "version": "diagram/0.2",
   "title": "可选标题",
   "arena": { "width": 600, "height": 600, "background": { "assetId": "..." }, "metersPerUnit": 15 },
   "objects": [ /* 对象定义 */ ],
@@ -28,7 +28,7 @@
 }
 ```
 
-- `version` 必填且固定为 `diagram/0.1`。不兼容变更必须提升版本，并在测试里保留旧版本读取用例。
+- `version` 必填且固定为 `diagram/0.2`。不兼容变更必须提升版本，并在测试里保留旧版本读取用例；读取 `diagram/0.1` 时把旧 `player` 角色映射为 `any` 并升级到当前版本。
 - `arena.background.assetId` 只是素材 ID，核心不负责解析；渲染时由宿主传入 `assetUrl(assetId)`。
 - 所有对象都在 `arena` 范围内；样式语义色用 `tone`（`team-a`、`team-b`、`danger`、`warning`、`info`、`neutral`、`boss`），默认调色板在 `TONE_STYLES`，宿主以后可以覆盖主题。
 
@@ -36,7 +36,7 @@
 
 四种 `kind`：
 
-- `actor`：`role` 为 `player` / `boss` / `waymark` / `marker`；`label` 可选，播放器默认显示 `id`（`boss`、`marker` 除外）；`size` 可选。
+- `actor`：`role` 的取值来自素材仓库 `role` 类别中单图标的记录（`tank`、`healer`、`dps`、`melee`、`ranged`、`magic`、`ranged-magic`、`any`、`all`、`boss`、`enemy-level1`），再加上尚未进入素材库的 `waymark` / `marker`；双职能组合（如 `tank-dps`）不代表单个 actor 的单一职能，不接入。角色值对应注册表规范引用 `role:<内容键>`。`label` 可选，只有显式写了才会显示，不再用 `id` 兜底；`size` 可选，控制图标或回退图形的尺寸（缺省玩家类 13、`boss` / `enemy-level1` 22、`waymark` 12）。
 - `label`：固定文字 `text`。
 - `shape`：`shape` 为 `circle`（`radius`）、`ring`（`innerRadius < outerRadius`）、`sector`（`radius`、`angle`）、`line`（`length`、`width`、可选 `arrow`）。
 - 所有对象可选 `label`、`tone`、`layer`。`layer` 越小越先画；不写时图形是 0、角色是 20、文字是 30，同层按定义顺序。
@@ -82,6 +82,7 @@
 - 采样是纯函数：结果只取决于场景和时刻；测试覆盖「任意顺序直接跳转」与「重新解析后再采样」结果一致。
 - `renderSceneSvg(scene, timeMs, options?)` 只调用 `sampleScene` 再输出字符串，不依赖 DOM。播放器当前用 Vue 的 `v-html` 显示每次重绘的 SVG；对象数量少时足够，后续如需大量对象或高频拖拽，再基于采样结果做属性级更新。
 - SVG 中每个对象包在 `<g data-id="...">` 里，便于测试和以后编辑器接管指针事件；文本和属性都会做 XML 转义。
+- 角色图标由宿主传给 `renderSceneSvg` 的 `roleIconUrls(role)` 解析：素材记录只由素材仓库注册表提供，核心不内置素材数据。返回了图标地址时画图标（每个边长 `size × 2`），`label` 画在图标下方；没有图标时回退到圆形 / 菱形 / 小圆点加文本。目前只有 web 编辑器传入了这个解析函数，播放器等其他宿主仍按回退图形显示。
 - 无障碍：SVG 有 `role="img"` 和 `aria-label`（默认取场景标题）；播放器按钮有文字标签，不自动播放。
 
 ## 与旧原型、站点、编辑器相关的取舍
@@ -100,14 +101,14 @@ npm run typecheck # core 用 tsc，播放器用 vue-tsc
 npm run check     # 以上 + 播放器生产构建
 ```
 
-测试覆盖：示例场景校验与 9 个对象 / 5 个步骤；各类结构与语义错误码；时刻边界、稀疏继承、hold / cut / linear / via、延迟起止、rotation 插值、匀速折线、运动期间显隐；步骤查询；纯函数与重新解析一致性；换边示例全程不进入红圈（10ms 步长）；SVG 转义、隐藏对象、全部图元、背景素材解析。
+测试覆盖：示例场景校验与 9 个对象 / 5 个步骤；旧版 `diagram/0.1` 读取并把 `player` 映射为 `any`；各类结构与语义错误码；时刻边界、稀疏继承、hold / cut / linear / via、延迟起止、rotation 插值、匀速折线、运动期间显隐；步骤查询；纯函数与重新解析一致性；换边示例全程不进入红圈（10ms 步长）；SVG 转义、隐藏对象、全部图元、背景素材解析、角色图标渲染。
 
 ## 明确的未做事项
 
 - 编辑器界面与交互
 - 事件系统、对象绑定、锁定求值
 - 站点构建管线与映射表
-- 素材登记与真实背景图资源
+- 背景图资源与编辑器的素材选择流程（当前只有 actor 角色图标按素材仓库解析）
 - 样式的宿主题覆盖（目前只有核心默认调色板）
 - 曲线路径、半径/角度随时间变化、多图层分区、非 SVG 输出
 - 星轨链正式场景
