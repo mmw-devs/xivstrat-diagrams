@@ -6,6 +6,7 @@ export {
   readScene,
   replaceScene,
   sceneArena,
+  syncScene,
   sceneObjects,
   sceneTypes,
   validateSceneDoc,

@@ -24,12 +24,16 @@ export {
   type Transition,
 } from "./schema.ts";
 export {
+  SCENE_RULES,
   SceneValidationError,
   parseScene,
+  renderSceneRulesMarkdown,
   validateScene,
   type Issue,
+  type SceneRuleCode,
   type ValidationResult,
 } from "./validation.ts";
+export { renderSceneJsonSchema, sceneJsonSchema } from "./reference.ts";
 export {
   findActiveStepIndex,
   getSceneDuration,

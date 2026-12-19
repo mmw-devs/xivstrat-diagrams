@@ -146,6 +146,148 @@ export function createSceneDoc(scene: Scene, doc = new Y.Doc()): Y.Doc {
   return doc;
 }
 
+function sameValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+/** 让 Y.Map 的字段与目标对象一致，只改动有差异的字段，返回是否发生变化。 */
+function syncFields(map: YMap, source: Record<string, unknown>): boolean {
+  let changed = false;
+  for (const key of Array.from(map.keys())) {
+    if (!(key in source) || source[key] === undefined) {
+      map.delete(key);
+      changed = true;
+    }
+  }
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    if (!map.has(key) || !sameValue(map.get(key), value)) {
+      map.set(key, Array.isArray(value) ? structuredClone(value) : value);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function syncOrder(order: Y.Array<string>, ids: string[]): void {
+  const current = order.toArray();
+  if (current.length === ids.length && current.every((value, index) => value === ids[index])) return;
+  order.delete(0, current.length);
+  order.push(ids);
+}
+
+/**
+ * 把一份合法场景按字段同步进实时文档。与 replaceScene 不同，它保留仍然存在的
+ * 对象、关键帧和步骤的 Yjs 标识，只改动有差异的字段，浏览器里正在编辑的人
+ * 会实时看到这次修改，也不会丢掉各自的字段级未提交改动。
+ */
+export function syncScene(doc: Y.Doc, scene: Scene, options: { origin?: unknown } = {}): void {
+  doc.transact(() => {
+    let t = sceneTypes(doc);
+    if (!t) {
+      replaceScene(doc, scene);
+      t = sceneTypes(doc)!;
+    }
+
+    if (t.root.get("version") !== scene.version) t.root.set("version", scene.version);
+    if (scene.title !== undefined) {
+      if (t.root.get("title") !== scene.title) t.root.set("title", scene.title);
+    } else if (t.root.has("title")) {
+      t.root.delete("title");
+    }
+
+    syncFields(t.arena, {
+      width: scene.arena.width,
+      height: scene.arena.height,
+      ...(scene.arena.metersPerUnit === undefined ? {} : { metersPerUnit: scene.arena.metersPerUnit }),
+      ...(scene.arena.background === undefined ? {} : { backgroundAssetId: scene.arena.background.assetId }),
+    });
+
+    const objectIds = new Set(scene.objects.map((object) => object.id));
+    for (const id of Array.from(t.objects.keys())) {
+      if (!objectIds.has(id as string)) t.objects.delete(id as string);
+    }
+    for (const object of scene.objects) {
+      let map = t.objects.get(object.id);
+      if (!(map instanceof Y.Map)) {
+        map = new Y.Map<any>();
+        t.objects.set(object.id, map);
+      }
+      syncFields(map as YMap, object as unknown as Record<string, unknown>);
+    }
+    syncOrder(t.objectOrder, scene.objects.map((object) => object.id));
+
+    const keyframeIds = new Set(scene.keyframes.map((keyframe) => keyframe.id));
+    for (const id of Array.from(t.keyframes.keys())) {
+      if (!keyframeIds.has(id as string)) t.keyframes.delete(id as string);
+    }
+    for (const keyframe of scene.keyframes) {
+      let map = t.keyframes.get(keyframe.id);
+      if (!(map instanceof Y.Map)) {
+        const created = new Y.Map<any>();
+        t.keyframes.set(keyframe.id, created);
+        map = created;
+      }
+      const keyframeMap = map as YMap;
+      if (keyframeMap.get("id") !== keyframe.id) keyframeMap.set("id", keyframe.id);
+      if (keyframeMap.get("atMs") !== keyframe.atMs) keyframeMap.set("atMs", keyframe.atMs);
+
+      let states = keyframeMap.get("states");
+      if (!(states instanceof Y.Map)) {
+        states = new Y.Map<any>();
+        keyframeMap.set("states", states);
+      }
+      const statesMap = states as YMap;
+      for (const objectId of Array.from(statesMap.keys())) {
+        if (!(objectId in keyframe.states)) statesMap.delete(objectId as string);
+      }
+      for (const [objectId, state] of Object.entries(keyframe.states)) {
+        let stateMap = statesMap.get(objectId);
+        if (!(stateMap instanceof Y.Map)) {
+          stateMap = new Y.Map<any>();
+          statesMap.set(objectId, stateMap);
+        }
+        syncFields(stateMap as YMap, state as unknown as Record<string, unknown>);
+      }
+
+      let transitions = keyframeMap.get("transitions");
+      if (!(transitions instanceof Y.Map)) {
+        transitions = new Y.Map<any>();
+        keyframeMap.set("transitions", transitions);
+      }
+      const transitionsMap = transitions as YMap;
+      const targetTransitions = keyframe.transitions ?? {};
+      for (const objectId of Array.from(transitionsMap.keys())) {
+        if (!(objectId in targetTransitions)) transitionsMap.delete(objectId as string);
+      }
+      for (const [objectId, transition] of Object.entries(targetTransitions)) {
+        let transitionMap = transitionsMap.get(objectId);
+        if (!(transitionMap instanceof Y.Map)) {
+          transitionMap = new Y.Map<any>();
+          transitionsMap.set(objectId, transitionMap);
+        }
+        syncFields(transitionMap as YMap, transition as unknown as Record<string, unknown>);
+      }
+    }
+
+    const steps = scene.steps ?? [];
+    const stepIds = new Set(steps.map((step) => step.id));
+    for (const id of Array.from(t.steps.keys())) {
+      if (!stepIds.has(id as string)) t.steps.delete(id as string);
+    }
+    for (const step of steps) {
+      let map = t.steps.get(step.id);
+      if (!(map instanceof Y.Map)) {
+        map = new Y.Map<any>();
+        t.steps.set(step.id, map);
+      }
+      syncFields(map as YMap, step as unknown as Record<string, unknown>);
+    }
+    syncOrder(t.stepOrder, steps.map((step) => step.id));
+  }, options.origin ?? null);
+}
+
 /** 补齐旧文档里缺失的过渡表；返回文档是否发生变化。 */
 export function ensureSceneShape(doc: Y.Doc): boolean {
   const t = sceneTypes(doc);

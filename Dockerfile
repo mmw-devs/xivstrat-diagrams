@@ -30,6 +30,7 @@ COPY --from=build /app/packages/diagram-editor/package.json ./packages/diagram-e
 COPY --from=build /app/packages/diagram-editor/src ./packages/diagram-editor/src
 COPY --from=build /app/apps/server/package.json ./apps/server/package.json
 COPY --from=build /app/apps/server/src ./apps/server/src
+COPY --from=build /app/apps/server/skill ./apps/server/skill
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 
 VOLUME /data

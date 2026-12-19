@@ -11,16 +11,29 @@ import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import { baseScene } from "../../../packages/diagram-core/test/fixtures.ts";
 import {
+  SCENE_VERSION,
+  renderSceneJsonSchema,
+  renderSceneRulesMarkdown,
+} from "../../../packages/diagram-core/src/index.ts";
+import {
   planAddKeyframe,
   readScene,
   setObjectState,
   setTransition,
 } from "../../../packages/diagram-editor/src/index.ts";
+import { AGENT_ENDPOINTS, sceneRevision } from "../src/agent.ts";
 import { createApp, type App, type AppOptions } from "../src/app.ts";
+import { BODY_LIMIT_BYTES, BODY_LIMIT_LABEL } from "../src/limits.ts";
+import {
+  RATE_LIMIT_POLICIES,
+  describeRateLimitPolicy,
+  rateLimitKeyLabel,
+} from "../src/rateLimit.ts";
 
 interface ApiResult {
   status: number;
   body: any;
+  headers: Headers;
 }
 
 function api(
@@ -40,6 +53,7 @@ function api(
   }).then(async (response) => ({
     status: response.status,
     body: await response.json().catch(() => null),
+    headers: response.headers,
   }));
 }
 
@@ -741,4 +755,424 @@ test("服务端删除对象会清理所有关键帧中的状态与过渡", async
   const scene = (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.scene;
   assert.equal(scene.objects.some((item: { id: string }) => item.id === "a"), false);
   assert.equal(scene.keyframes.every((item: { states: Record<string, unknown>; transitions?: Record<string, unknown> }) => !("a" in item.states) && !(item.transitions && "a" in item.transitions)), true);
+});
+
+test("Agent 接口：技能文档、读取草稿、带 revision 写入并实时同步给编辑者", async (t) => {
+  const { baseUrl } = await setup(t);
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken, manageToken } = created.body;
+  const agentPath = `/api/scenes/${id}/agent`;
+
+  const skillResponse = await fetch(`${baseUrl}/api/agent/skill`);
+  assert.equal(skillResponse.status, 200);
+  assert.match(skillResponse.headers.get("content-type") ?? "", /text\/markdown/);
+  const skill = await skillResponse.text();
+  assert.match(skill, /动态站位图编辑技能/);
+  assert.match(skill, /baseRevision/);
+  assert.doesNotMatch(skill, /\{\{[A-Z_]+\}\}/, "技能模板不应残留未替换的占位符");
+  assert.ok(skill.includes(SCENE_VERSION));
+  assert.ok(skill.includes(renderSceneJsonSchema()), "技能文档应包含由 Zod 生成的 JSON Schema");
+  assert.ok(skill.includes(renderSceneRulesMarkdown()), "技能文档应包含 SCENE_RULES 生成的规则表");
+  for (const endpoint of Object.values(AGENT_ENDPOINTS)) {
+    const query = "query" in endpoint && endpoint.query ? `?${endpoint.query}` : "";
+    assert.ok(
+      skill.includes(`\`${endpoint.path}${query}\``),
+      `技能文档缺少接口 ${endpoint.method} ${endpoint.path}`,
+    );
+  }
+  for (const endpoint of Object.values(AGENT_ENDPOINTS)) {
+    const policy = RATE_LIMIT_POLICIES[endpoint.rateLimit];
+    assert.ok(
+      skill.includes(describeRateLimitPolicy(policy)),
+      `技能文档缺少接口 ${endpoint.method} ${endpoint.path} 的限流说明`,
+    );
+    assert.ok(skill.includes(rateLimitKeyLabel(policy)));
+  }
+  assert.ok(skill.includes(describeRateLimitPolicy(RATE_LIMIT_POLICIES.structure)));
+  assert.ok(skill.includes("429 rate_limited"));
+  assert.ok(skill.includes("Retry-After"));
+  assert.ok(skill.includes("retryAfterSeconds"));
+  assert.ok(skill.includes(BODY_LIMIT_LABEL));
+  assert.ok(skill.includes("编辑令牌（不是管理令牌）"));
+  assert.doesNotMatch(skill, /管理令牌也可以/);
+
+  assert.equal((await api(baseUrl, "GET", agentPath)).status, 401);
+  assert.equal((await api(baseUrl, "GET", agentPath, undefined, "wrong")).status, 403);
+  assert.equal((await api(baseUrl, "GET", "/api/scenes/missing/agent", undefined, editToken)).status, 404);
+
+  const read = await api(baseUrl, "GET", agentPath, undefined, editToken);
+  assert.equal(read.status, 200);
+  assert.equal(read.body.valid, true);
+  assert.deepEqual(read.body.scene, baseScene());
+  assert.match(read.body.revision, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(read.body.endpoints.write, agentPath);
+  assert.equal((await api(baseUrl, "GET", agentPath, undefined, manageToken)).status, 403);
+
+  const client = new TestClient(`ws://127.0.0.1:${new URL(baseUrl).port}/ws/${id}?edit=${editToken}`);
+  t.after(() => client.close());
+  await waitFor(
+    () => (readScene(client.doc) as { objects?: unknown[] } | null)?.objects?.length === 3,
+    3000,
+    "editor sync",
+  );
+
+  const next = { ...baseScene(), title: "Agent 改过的标题" };
+  next.keyframes[2]!.states.a = { x: 150, y: 170 };
+  const stale = await api(baseUrl, "PUT", agentPath, { baseRevision: "sha256:stale", scene: next }, editToken);
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error, "conflict");
+  assert.equal(stale.body.currentRevision, read.body.revision);
+
+  const invalid = await api(
+    baseUrl,
+    "PUT",
+    agentPath,
+    { baseRevision: read.body.revision, scene: { ...next, version: "bad" } },
+    editToken,
+  );
+  assert.equal(invalid.status, 422);
+  assert.equal(invalid.body.error, "invalid_scene");
+  assert.ok(invalid.body.issues.length > 0);
+
+  const put = await api(baseUrl, "PUT", agentPath, { baseRevision: read.body.revision, scene: next }, editToken);
+  assert.equal(put.status, 200);
+  assert.equal(put.body.ok, true);
+  assert.equal(put.body.changed, true);
+  assert.notEqual(put.body.revision, read.body.revision);
+  assert.deepEqual(put.body.scene, next);
+
+  await waitFor(
+    () => (readScene(client.doc) as { title?: string } | null)?.title === "Agent 改过的标题",
+    3000,
+    "agent write syncs to editor",
+  );
+  assert.deepEqual(readScene(client.doc), next);
+
+  const sample = await api(baseUrl, "GET", `${agentPath}/sample?atMs=2000`, undefined, editToken);
+  assert.equal(sample.status, 200);
+  assert.equal(sample.body.frame.poses.a.x, 150);
+  assert.equal(sample.body.frame.poses.a.y, 170);
+  assert.equal(sample.body.revision, put.body.revision);
+
+  const preview = await fetch(`${baseUrl}${agentPath}/preview.svg?atMs=2000`, {
+    headers: { authorization: `Bearer ${editToken}` },
+  });
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get("content-type") ?? "", /image\/svg\+xml/);
+  const svg = await preview.text();
+  assert.match(svg, /^<svg/);
+  assert.match(svg, /Agent 改过的标题/);
+
+  assert.equal((await api(baseUrl, "GET", `${agentPath}/sample?atMs=abc`, undefined, editToken)).status, 400);
+
+  await waitFor(async () => {
+    const view = await api(baseUrl, "GET", `/api/scenes/${id}`);
+    return view.body.version === 2 && view.body.scene.title === "Agent 改过的标题";
+  }, 4000, "agent write persisted as version");
+});
+
+test("Agent 接口在草稿损坏时可读出问题，并在修复后恢复采样", async (t) => {
+  const { baseUrl } = await setup(t);
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const agentPath = `/api/scenes/${id}/agent`;
+
+  const client = new TestClient(`ws://127.0.0.1:${new URL(baseUrl).port}/ws/${id}?edit=${editToken}`);
+  t.after(() => client.close());
+  await waitFor(
+    () => (readScene(client.doc) as { objects?: unknown[] } | null)?.objects?.length === 3,
+    3000,
+    "editor sync",
+  );
+  setObjectState(client.doc, "k2", "a", { x: 9999, y: 9999 }, { origin: "test" });
+
+  await waitFor(async () => {
+    const current = await api(baseUrl, "GET", agentPath, undefined, editToken);
+    return current.status === 200 && current.body.valid === false;
+  }, 3000, "invalid draft visible to agent");
+
+  const broken = await api(baseUrl, "GET", agentPath, undefined, editToken);
+  assert.ok(broken.body.issues.length > 0);
+  assert.equal(
+    (await api(baseUrl, "GET", `${agentPath}/sample?atMs=0`, undefined, editToken)).status,
+    409,
+  );
+
+  const repaired = baseScene();
+  const put = await api(
+    baseUrl,
+    "PUT",
+    agentPath,
+    { baseRevision: broken.body.revision, scene: repaired },
+    editToken,
+  );
+  assert.equal(put.status, 200);
+  assert.equal(put.body.changed, true);
+  assert.deepEqual(put.body.scene, repaired);
+
+  const sample = await api(baseUrl, "GET", `${agentPath}/sample?atMs=0`, undefined, editToken);
+  assert.equal(sample.status, 200);
+  assert.equal(sample.body.frame.poses.a.x, 20);
+});
+
+test("sceneRevision 对对象键顺序不敏感、对数组顺序敏感", () => {
+  const a = { version: SCENE_VERSION, arena: { width: 1, height: 1 }, objects: [], keyframes: [] };
+  const b = { keyframes: [], objects: [], arena: { height: 1, width: 1 }, version: SCENE_VERSION };
+  assert.equal(sceneRevision(a), sceneRevision(b));
+  assert.notEqual(sceneRevision({ items: [1, 2] }), sceneRevision({ items: [2, 1] }));
+});
+
+test("多个 Agent 与人类同时修改同一场景：乐观锁阻止覆盖，重读合并后改动都保留", async (t) => {
+  const { baseUrl } = await setup(t);
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const agentPath = `/api/scenes/${id}/agent`;
+  const client = new TestClient(`ws://127.0.0.1:${new URL(baseUrl).port}/ws/${id}?edit=${editToken}`);
+  t.after(() => client.close());
+  await waitFor(
+    () => (readScene(client.doc) as { objects?: unknown[] } | null)?.objects?.length === 3,
+    3000,
+    "editor sync",
+  );
+
+  const initial = await api(baseUrl, "GET", agentPath, undefined, editToken);
+  assert.equal(initial.status, 200);
+  const sceneA = { ...baseScene(), title: "Agent A 的标题" };
+  const sceneB = baseScene();
+  sceneB.keyframes[2]!.states.a = { x: 150, y: 170 };
+
+  const [resultA, resultB] = await Promise.all([
+    api(baseUrl, "PUT", agentPath, { baseRevision: initial.body.revision, scene: sceneA }, editToken),
+    api(baseUrl, "PUT", agentPath, { baseRevision: initial.body.revision, scene: sceneB }, editToken),
+  ]);
+  assert.deepEqual([resultA.status, resultB.status].sort(), [200, 409]);
+  const winner = resultA.status === 200 ? resultA : resultB;
+  const conflict = resultA.status === 409 ? resultA : resultB;
+  assert.equal(conflict.body.error, "conflict");
+  assert.equal(conflict.body.currentRevision, winner.body.revision);
+  const loserIsA = resultA.status === 409;
+
+  // 人类在浏览器里修改另一个字段，落在冲突之后、失败方合并之前。
+  setObjectState(client.doc, "k2", "b", { x: 40, y: 190 }, { origin: "human" });
+  await waitFor(async () => {
+    const current = await api(baseUrl, "GET", agentPath, undefined, editToken);
+    return current.status === 200 && current.body.revision !== winner.body.revision;
+  }, 3000, "human edit visible to agent");
+
+  const afterHuman = await api(baseUrl, "GET", agentPath, undefined, editToken);
+  const stale = await api(
+    baseUrl,
+    "PUT",
+    agentPath,
+    { baseRevision: initial.body.revision, scene: loserIsA ? sceneA : sceneB },
+    editToken,
+  );
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error, "conflict");
+  assert.equal(stale.body.currentRevision, afterHuman.body.revision);
+
+  const merged = structuredClone(afterHuman.body.scene) as any;
+  if (loserIsA) merged.title = sceneA.title;
+  else merged.keyframes[2].states.a = sceneB.keyframes[2]!.states.a;
+  const retry = await api(
+    baseUrl,
+    "PUT",
+    agentPath,
+    { baseRevision: afterHuman.body.revision, scene: merged },
+    editToken,
+  );
+  assert.equal(retry.status, 200);
+  const finalScene = retry.body.scene;
+  assert.equal(finalScene.title, "Agent A 的标题");
+  const finalK2 = finalScene.keyframes.find((item: { id: string }) => item.id === "k2");
+  assert.equal(finalK2.states.a.x, 150);
+  assert.equal(finalK2.states.b.x, 40);
+
+  await waitFor(() => {
+    const scene = readScene(client.doc) as any;
+    const k2 = scene?.keyframes?.find((item: { id: string }) => item.id === "k2");
+    return (
+      scene?.title === "Agent A 的标题" &&
+      k2?.states?.a?.x === 150 &&
+      k2?.states?.b?.x === 40
+    );
+  }, 3000, "editor sees merged result");
+
+  const sample = await api(baseUrl, "GET", `${agentPath}/sample?atMs=2000`, undefined, editToken);
+  assert.equal(sample.status, 200);
+  assert.equal(sample.body.revision, retry.body.revision);
+
+  await waitFor(async () => {
+    const view = await api(baseUrl, "GET", `/api/scenes/${id}`);
+    const k2 = view.body?.scene?.keyframes?.find((item: { id: string }) => item.id === "k2");
+    return (
+      view.body?.version >= 2 &&
+      view.body.scene.title === "Agent A 的标题" &&
+      k2?.states?.a?.x === 150 &&
+      k2?.states?.b?.x === 40
+    );
+  }, 5000, "merged draft persisted");
+});
+
+
+test("Agent 写入按场景限流：超限返回 429 和 Retry-After，补充令牌后可重试", async (t) => {
+  let now = 1_000_000;
+  const { baseUrl } = await setup(t, { clock: () => now });
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const agentPath = `/api/scenes/${id}/agent`;
+  const read = await api(baseUrl, "GET", agentPath, undefined, editToken);
+  assert.equal(read.status, 200);
+  const payload = { baseRevision: read.body.revision, scene: baseScene() };
+  const capacity = RATE_LIMIT_POLICIES.write.capacity;
+  for (let index = 0; index < capacity; index++) {
+    const ok = await api(baseUrl, "PUT", agentPath, payload, editToken);
+    assert.equal(ok.status, 200, `第 ${index + 1} 次写入应成功`);
+  }
+
+  const limited = await api(baseUrl, "PUT", agentPath, payload, editToken);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.body.error, "rate_limited");
+  assert.equal(limited.body.retryAfterSeconds, 1);
+  assert.equal(limited.headers.get("retry-after"), "1");
+  assert.equal(limited.headers.get("cache-control"), "no-store");
+
+  // 鉴权先于限流：没有令牌或令牌错误仍然是 401/403，而不是 429。
+  assert.equal((await api(baseUrl, "PUT", agentPath, payload)).status, 401);
+  assert.equal((await api(baseUrl, "PUT", agentPath, payload, "wrong")).status, 403);
+
+  // 被限流的请求不会执行。
+  const still = await api(baseUrl, "GET", agentPath, undefined, editToken);
+  assert.equal(still.status, 200);
+  assert.equal(still.body.revision, read.body.revision);
+  assert.equal(still.body.scene.title, baseScene().title);
+
+  // 另一个场景的写入桶独立计数。
+  const other = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const otherPath = `/api/scenes/${other.body.id}/agent`;
+  const otherRead = await api(baseUrl, "GET", otherPath, undefined, other.body.editToken);
+  const otherWrite = await api(
+    baseUrl,
+    "PUT",
+    otherPath,
+    { baseRevision: otherRead.body.revision, scene: baseScene() },
+    other.body.editToken,
+  );
+  assert.equal(otherWrite.status, 200);
+
+  // 时钟前进 1 秒后写入桶补充 1 个令牌，可以重试成功。
+  now += 1000;
+  const retried = await api(baseUrl, "PUT", agentPath, payload, editToken);
+  assert.equal(retried.status, 200);
+
+  // 此时写入桶再次为空，结构性操作桶仍然独立可用。
+  const structure = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "add-step", step: { id: "s_limit", title: "限流测试", atMs: 2000 } } },
+    editToken,
+  );
+  assert.equal(structure.status, 200);
+});
+
+test("技能文档按来源 IP 限流，超过突发容量后返回 429", async (t) => {
+  let now = 2_000_000;
+  const { baseUrl } = await setup(t, { clock: () => now });
+  const capacity = RATE_LIMIT_POLICIES.skill.capacity;
+  for (let index = 0; index < capacity; index++) {
+    const response = await fetch(`${baseUrl}/api/agent/skill`);
+    assert.equal(response.status, 200, `第 ${index + 1} 次读取技能文档应成功`);
+  }
+  const limited = await api(baseUrl, "GET", "/api/agent/skill");
+  assert.equal(limited.status, 429);
+  assert.equal(limited.body.error, "rate_limited");
+  assert.equal(limited.body.retryAfterSeconds, 1);
+  assert.equal(limited.headers.get("retry-after"), "1");
+
+  now += 1000;
+  assert.equal((await fetch(`${baseUrl}/api/agent/skill`)).status, 200);
+});
+
+test("读取、采样与预览共用场景读取桶，补充令牌后恢复", async (t) => {
+  let now = 3_000_000;
+  const { baseUrl } = await setup(t, {
+    clock: () => now,
+    rateLimits: { read: { capacity: 2, refillPerSecond: 2 } },
+  });
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const agentPath = `/api/scenes/${id}/agent`;
+  assert.equal((await api(baseUrl, "GET", agentPath, undefined, editToken)).status, 200);
+  assert.equal((await api(baseUrl, "GET", `${agentPath}/sample?atMs=1000`, undefined, editToken)).status, 200);
+
+  const previewLimited = await fetch(`${baseUrl}${agentPath}/preview.svg?atMs=1000`, {
+    headers: { authorization: `Bearer ${editToken}` },
+  });
+  assert.equal(previewLimited.status, 429);
+  assert.equal(previewLimited.headers.get("retry-after"), "1");
+  const body = (await previewLimited.json()) as { error: string; retryAfterSeconds: number };
+  assert.equal(body.error, "rate_limited");
+  assert.equal(body.retryAfterSeconds, 1);
+
+  now += 500;
+  const preview = await fetch(`${baseUrl}${agentPath}/preview.svg?atMs=1000`, {
+    headers: { authorization: `Bearer ${editToken}` },
+  });
+  assert.equal(preview.status, 200);
+});
+
+test("结构性操作接口按场景独立限流，并返回 Retry-After", async (t) => {
+  let now = 4_000_000;
+  const { baseUrl } = await setup(t, {
+    clock: () => now,
+    rateLimits: { structure: { capacity: 1, refillPerSecond: 2 } },
+  });
+  const initialScene = baseScene();
+  initialScene.steps = [{ id: "start", title: "开始", atMs: 0 }];
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: initialScene });
+  const { id, editToken } = created.body;
+  const first = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "add-step", step: { id: "s_1", title: "第一步", atMs: 1000 } } },
+    editToken,
+  );
+  assert.equal(first.status, 200);
+  const limited = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "add-step", step: { id: "s_2", title: "第二步", atMs: 1500 } } },
+    editToken,
+  );
+  assert.equal(limited.status, 429);
+  assert.equal(limited.body.error, "rate_limited");
+  assert.equal(limited.body.retryAfterSeconds, 1);
+  assert.equal(limited.headers.get("retry-after"), "1");
+
+  now += 500;
+  const second = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "add-step", step: { id: "s_2", title: "第二步", atMs: 1500 } } },
+    editToken,
+  );
+  assert.equal(second.status, 200);
+});
+
+test("请求体超过上限时返回 413", async (t) => {
+  const { baseUrl } = await setup(t);
+  const tooLarge = await api(baseUrl, "POST", "/api/scenes", {
+    scene: "x".repeat(BODY_LIMIT_BYTES + 1),
+  });
+  assert.equal(tooLarge.status, 413);
+  assert.equal(tooLarge.body.error, "body_too_large");
+  assert.equal(tooLarge.body.message, `请求体超过 ${BODY_LIMIT_LABEL}`);
+
+  // 上限之内的正常请求不受影响。
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  assert.equal(created.status, 201);
 });

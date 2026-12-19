@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  SCENE_RULES,
   SceneValidationError,
   parseScene,
+  renderSceneJsonSchema,
+  renderSceneRulesMarkdown,
   validateScene,
   type ValidationResult,
 } from "../src/index.ts";
@@ -212,4 +215,33 @@ test("延迟起止的过渡可以通过校验", () => {
     }),
   );
   assert.equal(scene.keyframes[2]?.transitions?.a?.mode, "linear");
+});
+
+test("语义规则目录与校验实现使用的规则代码一致", () => {
+  const source = readFileSync(new URL("../src/validation.ts", import.meta.url), "utf8");
+  const used = new Set(
+    [...source.matchAll(/fail\(\s*"([a-z0-9-]+)"/g)].map((match) => match[1]),
+  );
+  assert.deepEqual([...used].sort(), Object.keys(SCENE_RULES).sort());
+  const markdown = renderSceneRulesMarkdown();
+  for (const [code, rule] of Object.entries(SCENE_RULES)) {
+    assert.ok(markdown.includes(`\`${code}\`：${rule}`), `规则文档缺少 ${code}`);
+  }
+});
+
+test("场景 JSON Schema 由 Zod 生成，包含版本、必填项与严格对象约束", () => {
+  const schema = JSON.parse(renderSceneJsonSchema()) as {
+    $schema: string;
+    type: string;
+    required: string[];
+    additionalProperties: boolean;
+    properties: { version: { const: string }; objects: { minItems: number; maxItems: number } };
+  };
+  assert.equal(schema.type, "object");
+  assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+  assert.equal(schema.properties.version.const, "diagram/0.1");
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual([...schema.required].sort(), ["arena", "keyframes", "objects", "version"]);
+  assert.equal(schema.properties.objects.minItems, 1);
+  assert.equal(schema.properties.objects.maxItems, 200);
 });
