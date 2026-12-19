@@ -11,7 +11,7 @@
 
 在这之上还有**步骤**：阅读攻略的人按步骤看。步骤有 `id`、标题、说明和 `atMs`，只指向时间轴上的一个时刻，与关键帧不要求一一对应。播放器、编辑器预览和测试都只通过同一个纯函数 `sampleScene(scene, timeMs)` 取画面；跳到一个步骤就是把时间设到它的 `atMs`，不需要、也不会从别的帧生成过渡。`docs/feasibility.md` 里「跨步骤跳转直接显示目标状态，不虚构移动」的约束由这个设计保证。
 
-一次动作的路径是：作者写一份场景 JSON → `validateScene` 做结构校验（Zod）和语义校验 → 播放器选一个时间 → `sampleScene(scene, timeMs)` 算出该时刻每个对象的完整姿态 → `renderSceneSvg(scene, timeMs)` 输出 SVG 字符串 → 页面显示 SVG。编辑器（尚未实现）以后只改场景 JSON；站点（尚未接入）以后负责存场景、校验映射关系并展示。
+一次动作的路径是：作者写一份场景 JSON → `validateScene` 做结构校验（Zod）和语义校验 → 播放器选一个时间 → `sampleScene(scene, timeMs)` 算出该时刻每个对象的完整姿态 → `renderSceneSvg(scene, timeMs)` 输出 SVG 字符串 → 页面显示 SVG。编辑器（尚未实现）以后只改场景 JSON；场景由服务端保存、校验并做在线协作，目标是「无账号、编辑链接即加入、按场景分房间」（见 `docs/architecture.md`）；站点负责嵌入播放器与校验映射关系。
 
 ## 格式（`diagram/0.1`）
 
