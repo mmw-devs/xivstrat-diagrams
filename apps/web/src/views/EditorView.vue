@@ -157,6 +157,22 @@ const editUrl = computed(() => `${window.location.origin}/e/${props.id}#${editTo
 const manageUrl = computed(() =>
   manageToken.value ? `${window.location.origin}/m/${props.id}#${manageToken.value}` : "",
 );
+const agentSkillUrl = computed(() => `${window.location.origin}/api/agent/skill`);
+const agentApiUrl = computed(() => `${window.location.origin}/api/scenes/${props.id}/agent`);
+const agentPrompt = computed(() =>
+  [
+    "请先读取这份技能说明，并按其中的流程操作：",
+    agentSkillUrl.value,
+    "",
+    "我已经打开了这个动态站位图编辑器，接入信息如下：",
+    `- 服务地址：${window.location.origin}`,
+    `- 场景 ID：${props.id}`,
+    `- 编辑令牌：${editToken.value}`,
+    `- Agent JSON 接口：${agentApiUrl.value}`,
+    "",
+    "我的需求：",
+  ].join("\n"),
+);
 
 const canvasSvg = computed(() => {
   if (!scene.value) return "";
@@ -282,10 +298,14 @@ function copyText(text: string, label: string): void {
       copyNotice.value = `已复制${label}`;
     })
     .catch(() => {
-      copyNotice.value = `无法自动复制${label}，请手动选中链接复制`;
+      copyNotice.value = `无法自动复制${label}，请手动选中内容复制`;
     });
   window.clearTimeout(copyTimer);
   copyTimer = window.setTimeout(() => (copyNotice.value = ""), 2500);
+}
+
+function copyAgentPrompt(): void {
+  copyText(agentPrompt.value, "Agent 接入指令");
 }
 
 function round1(value: number): number {
@@ -1068,6 +1088,33 @@ onBeforeUnmount(() => {
                 </span>
               </div>
             </div>
+          </div>
+        </details>
+
+        <details class="share">
+          <summary>Agent 接入（把你的 agent 接到当前场景）</summary>
+          <div class="share-body">
+            <p class="muted">
+              复制下面的接入指令发给你的 agent。它会读取技能文档，通过 Agent 接口读取并修改当前实时草稿，修改会实时出现在这个编辑器里。
+            </p>
+            <div class="link-row">
+              <label class="field grow">
+                技能文档地址（读取后即可知道怎么改这个场景 JSON）
+                <div class="row">
+                  <input class="input mono" readonly :value="agentSkillUrl" />
+                  <button class="btn small" type="button" @click="copyText(agentSkillUrl, '技能文档地址')">复制</button>
+                </div>
+              </label>
+            </div>
+            <label class="field">
+              接入指令（含编辑令牌，只发给信任的 agent）
+              <textarea class="input mono" rows="8" readonly :value="agentPrompt"></textarea>
+            </label>
+            <div class="row">
+              <button class="btn small primary" type="button" @click="copyAgentPrompt">复制接入指令</button>
+              <span class="muted">Agent JSON 接口：{{ agentApiUrl }}</span>
+            </div>
+            <span v-if="copyNotice" class="tag ok">{{ copyNotice }}</span>
           </div>
         </details>
       </header>

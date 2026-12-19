@@ -1,5 +1,41 @@
 import { sceneSchema, type Scene } from "./schema.ts";
 
+/**
+ * 语义校验规则目录。校验实现只允许使用这里的规则代码，
+ * 技能文档也由这份目录生成，避免“规则改了、文档没改”的漂移。
+ */
+export const SCENE_RULES = {
+  "duplicate-object-id": "所有对象的 `id` 必须唯一。",
+  "ring-radius": "环形对象的 `innerRadius` 必须小于 `outerRadius`。",
+  "duplicate-keyframe-id": "所有关键帧的 `id` 必须唯一。",
+  "first-keyframe-time": "第一个关键帧的 `atMs` 必须是 0。",
+  "keyframe-time-order": "关键帧必须按 `atMs` 严格递增，不能出现相同或更早的时间。",
+  "unknown-state-object": "关键帧的 `states` 只能引用 `objects` 中定义的对象。",
+  "state-out-of-arena": "每个状态的坐标 `[x, y]` 必须是有限数字，且落在场地 `0..width`、`0..height` 范围内。",
+  "first-keyframe-transition": "第一个关键帧不能声明 `transitions`。",
+  "unknown-transition-object": "过渡只能引用 `objects` 中定义的对象。",
+  "transition-without-state": "某帧为对象声明过渡时，该帧的 `states` 必须同时写出这个对象的目标状态。",
+  "via-mode-mismatch": "只有 `mode: \"via\"` 的过渡可以携带 `via`。",
+  "via-required": "`mode: \"via\"` 的过渡至少需要一个途经点。",
+  "timing-not-supported": "`hold` 和 `cut` 过渡不能设置 `startAtMs` 或 `endAtMs`。",
+  "transition-start-range": "`linear`/`via` 的起点必须在上一关键帧时间（含）到当前关键帧时间（不含）之间。",
+  "transition-end-range": "`linear`/`via` 的终点必须在上一关键帧时间（不含）到当前关键帧时间（含）之间。",
+  "transition-empty-range": "过渡的起点必须早于终点。",
+  "via-out-of-arena": "每个途经点坐标都必须是有限数字，且落在场地范围内。",
+  "first-keyframe-missing-state": "第一个关键帧的 `states` 必须包含 `objects` 中的全部对象。",
+  "duplicate-step-id": "所有步骤的 `id` 必须唯一。",
+  "step-out-of-range": "步骤时间 `atMs` 不能超过最后一个关键帧的时间（场景总时长）。",
+  "step-order": "步骤必须按 `atMs` 非递减排列。",
+} as const;
+
+export type SceneRuleCode = keyof typeof SCENE_RULES;
+
+export function renderSceneRulesMarkdown(): string {
+  return Object.entries(SCENE_RULES)
+    .map(([code, rule]) => `- \`${code}\`：${rule}`)
+    .join("\n");
+}
+
 export interface Issue {
   severity: "error";
   code: string;
@@ -57,7 +93,7 @@ function formatPath(path: readonly PropertyKey[]): string {
 
 function semanticIssues(scene: Scene): Issue[] {
   const issues: Issue[] = [];
-  const fail = (code: string, message: string, path?: string) => {
+  const fail = (code: SceneRuleCode, message: string, path?: string) => {
     issues.push({ severity: "error", code, message, path });
   };
 

@@ -21,14 +21,36 @@ import {
   removeKeyframe,
   removeObject,
   removeStep,
+  syncScene,
   updateKeyframeTime,
   updateStep,
 } from "@xivstrat/diagram-editor";
-import { validateScene, type Scene, type SceneObject, type SceneState, type Step } from "@xivstrat/diagram-core";
+import {
+  renderSceneSvg,
+  sampleScene,
+  validateScene,
+  type Scene,
+  type SceneObject,
+  type SceneState,
+  type Step,
+} from "@xivstrat/diagram-core";
+import {
+  AGENT_ENDPOINTS,
+  AGENT_SKILL_PATH,
+  agentEndpointsFor,
+  readAgentSkill,
+  sceneRevision,
+} from "./agent.ts";
 import { createSceneId, createToken, SceneStore } from "./db.ts";
 import { RoomManager, SceneNotFoundError } from "./rooms.ts";
+import { BODY_LIMIT_BYTES, BODY_LIMIT_LABEL } from "./limits.ts";
+import {
+  RATE_LIMIT_POLICIES,
+  RateLimiter,
+  type RateLimitOverrides,
+  type RateLimitScope,
+} from "./rateLimit.ts";
 
-const BODY_LIMIT = 1_000_000;
 const DEFAULT_WEB_ROOT = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -53,17 +75,25 @@ class HttpError extends Error {
     readonly code: string,
     message: string,
     readonly details?: unknown,
+    readonly headers: Record<string, string> = {},
+    readonly extra: Record<string, unknown> = {},
   ) {
     super(message);
   }
 }
 
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
+function sendJson(
+  response: ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): void {
   const payload = JSON.stringify(body);
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(payload),
     "cache-control": "no-store",
+    ...headers,
   });
   response.end(payload);
 }
@@ -74,7 +104,9 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buffer.length;
-    if (total > BODY_LIMIT) throw new HttpError(413, "body_too_large", "请求体超过 1 MB");
+    if (total > BODY_LIMIT_BYTES) {
+      throw new HttpError(413, "body_too_large", `请求体超过 ${BODY_LIMIT_LABEL}`);
+    }
     chunks.push(buffer);
   }
   if (total === 0) return undefined;
@@ -104,6 +136,10 @@ export interface AppOptions {
   maxWaitMs?: number;
   retryDelayMs?: number;
   roomIdleMs?: number;
+  /** 覆盖默认令牌桶策略（仅用于测试或特殊部署）。 */
+  rateLimits?: RateLimitOverrides;
+  /** 令牌桶使用的时钟，默认 Date.now，测试可注入以验证补充令牌。 */
+  clock?: () => number;
 }
 
 export interface App {
@@ -117,6 +153,7 @@ export interface App {
 export function createApp(options: AppOptions): App {
   const webRoot = resolve(options.webRoot ?? DEFAULT_WEB_ROOT);
   const store = new SceneStore(options.dataDir);
+  const limiter = new RateLimiter(options.rateLimits, options.clock);
   const rooms = new RoomManager(store, {
     saveDelayMs: options.saveDelayMs,
     maxWaitMs: options.maxWaitMs,
@@ -128,11 +165,17 @@ export function createApp(options: AppOptions): App {
       await route(request, response);
     } catch (error) {
       if (error instanceof HttpError) {
-        sendJson(response, error.status, {
-          error: error.code,
-          message: error.message,
-          ...(error.details === undefined ? {} : { issues: error.details }),
-        });
+        sendJson(
+          response,
+          error.status,
+          {
+            error: error.code,
+            message: error.message,
+            ...error.extra,
+            ...(error.details === undefined ? {} : { issues: error.details }),
+          },
+          error.headers,
+        );
       } else if (error instanceof SceneNotFoundError) {
         sendJson(response, 404, { error: "scene_not_found", message: error.message });
       } else {
@@ -150,10 +193,57 @@ export function createApp(options: AppOptions): App {
     void handle(request, response);
   });
 
+  function authorizeEditor(id: string, request: IncomingMessage): void {
+    const token = bearerToken(request);
+    if (!token) throw new HttpError(401, "unauthorized", "需要编辑令牌");
+    if (!store.getRow(id)) throw new HttpError(404, "scene_not_found", "场景不存在");
+    if (!store.verifyEditToken(id, token)) {
+      throw new HttpError(403, "forbidden", "编辑令牌无效");
+    }
+  }
+
+  function enforceRateLimit(scope: RateLimitScope, key: string): void {
+    const result = limiter.consume(scope, key);
+    if (result.allowed) return;
+    const policy = RATE_LIMIT_POLICIES[scope];
+    throw new HttpError(
+      429,
+      "rate_limited",
+      `${policy.label}请求过于频繁，请在 ${result.retryAfterSeconds} 秒后重试`,
+      undefined,
+      { "retry-after": String(result.retryAfterSeconds) },
+      { retryAfterSeconds: result.retryAfterSeconds },
+    );
+  }
+
+  function readRoomScene(id: string) {
+    const room = rooms.open(id);
+    const raw = readScene(room.doc);
+    const validation = validateScene(raw);
+    return { room, raw, validation, revision: sceneRevision(raw) };
+  }
+
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? "/", "http://localhost");
     const method = request.method ?? "GET";
     const pathname = decodeURIComponent(url.pathname);
+
+    if (method === AGENT_ENDPOINTS.skill.method && pathname === AGENT_ENDPOINTS.skill.path) {
+      enforceRateLimit("skill", request.socket.remoteAddress ?? "unknown");
+      let text: string;
+      try {
+        text = await readAgentSkill();
+      } catch {
+        throw new HttpError(500, "skill_unavailable", `技能文档无法读取：${AGENT_SKILL_PATH}`);
+      }
+      response.writeHead(200, {
+        "content-type": "text/markdown; charset=utf-8",
+        "content-length": Buffer.byteLength(text),
+        "cache-control": "no-store",
+      });
+      response.end(text);
+      return;
+    }
 
     if (method === "POST" && pathname === "/api/scenes") {
       const body = (await readJson(request)) as { scene?: unknown } | undefined;
@@ -185,6 +275,107 @@ export function createApp(options: AppOptions): App {
       return;
     }
 
+    const agentMatch = /^\/api\/scenes\/([A-Za-z0-9_-]+)\/agent(?:\/(sample|preview\.svg))?$/.exec(pathname);
+    if (agentMatch) {
+      const id = agentMatch[1]!;
+      const action = agentMatch[2];
+      if (action === undefined && method === "GET") {
+        authorizeEditor(id, request);
+        enforceRateLimit("read", id);
+        const current = readRoomScene(id);
+        sendJson(response, 200, {
+          sceneId: id,
+          revision: current.revision,
+          valid: current.validation.ok,
+          scene: current.validation.ok ? current.validation.scene : current.raw,
+          issues: current.validation.ok ? [] : current.validation.issues,
+          skillUrl: AGENT_ENDPOINTS.skill.path,
+          endpoints: agentEndpointsFor(id),
+        });
+        return;
+      }
+      if (action === undefined && method === "PUT") {
+        authorizeEditor(id, request);
+        enforceRateLimit("write", id);
+        const body = (await readJson(request)) as
+          | { baseRevision?: unknown; scene?: unknown }
+          | undefined;
+        if (!body || typeof body !== "object" || !("scene" in body)) {
+          throw new HttpError(400, "missing_scene", "请求体需要包含 scene 字段");
+        }
+        if (typeof body.baseRevision !== "string" || body.baseRevision.length === 0) {
+          throw new HttpError(
+            400,
+            "missing_base_revision",
+            "请求体需要包含 baseRevision（读取场景接口返回的 revision）",
+          );
+        }
+        const current = readRoomScene(id);
+        if (body.baseRevision !== current.revision) {
+          sendJson(response, 409, {
+            error: "conflict",
+            message: "场景在读取后被修改，请重新读取最新场景并合并改动后再提交",
+            currentRevision: current.revision,
+          });
+          return;
+        }
+        const validation = validateScene(body.scene);
+        if (!validation.ok) {
+          throw new HttpError(422, "invalid_scene", "场景校验未通过", validation.issues);
+        }
+        syncScene(current.room.doc, validation.scene, { origin: "agent" });
+        const updated = readRoomScene(id);
+        if (!updated.validation.ok) {
+          throw new HttpError(500, "sync_failed", "写入后场景未通过校验", updated.validation.issues);
+        }
+        sendJson(response, 200, {
+          ok: true,
+          changed: updated.revision !== current.revision,
+          revision: updated.revision,
+          scene: updated.validation.scene,
+        });
+        return;
+      }
+      if ((action === "sample" || action === "preview.svg") && method === "GET") {
+        authorizeEditor(id, request);
+        enforceRateLimit("read", id);
+        const room = rooms.open(id);
+        const raw = readScene(room.doc);
+        if (raw === null) throw new HttpError(404, "scene_not_found", "场景不存在");
+        const validation = validateScene(raw);
+        if (!validation.ok) {
+          throw new HttpError(
+            409,
+            "invalid_draft",
+            "当前草稿未通过校验，无法采样或渲染",
+            validation.issues,
+          );
+        }
+        const atMsText = url.searchParams.get("atMs");
+        const atMs = atMsText === null || atMsText === "" ? 0 : Number(atMsText);
+        if (!Number.isFinite(atMs)) {
+          throw new HttpError(400, "invalid_at_ms", "atMs 必须是数字（毫秒）");
+        }
+        if (action === "sample") {
+          sendJson(response, 200, {
+            sceneId: id,
+            revision: sceneRevision(raw),
+            frame: sampleScene(validation.scene, atMs),
+          });
+          return;
+        }
+        const svg = renderSceneSvg(validation.scene, atMs);
+        response.writeHead(200, {
+          "content-type": "image/svg+xml; charset=utf-8",
+          "content-length": Buffer.byteLength(svg),
+          "cache-control": "no-store",
+        });
+        response.end(svg);
+        return;
+      }
+      throw new HttpError(405, "method_not_allowed", "不支持的请求方法");
+    }
+
     const structureMatch = /^\/api\/scenes\/([A-Za-z0-9_-]+)\/structure$/.exec(pathname);
     if (structureMatch && method === "POST") {
       const id = structureMatch[1]!;
@@ -194,6 +385,7 @@ export function createApp(options: AppOptions): App {
       if (!store.verifyEditToken(id, token) && !store.verifyManageToken(id, token)) {
         throw new HttpError(403, "forbidden", "编辑令牌无效");
       }
+      enforceRateLimit("structure", id);
       const body = (await readJson(request)) as { op?: Record<string, unknown> } | undefined;
       const op = body && typeof body === "object" ? body.op : undefined;
       if (!op || typeof op !== "object" || typeof op.type !== "string") {
