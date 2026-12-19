@@ -15,6 +15,15 @@ npm test           # 运行 diagram-core 单元测试
 npm run check      # 类型检查 + 测试 + 播放器构建
 ```
 
+### Docker
+
+```bash
+docker compose up -d --build   # 默认映射到 http://localhost:8080
+docker compose down
+```
+
+端口用环境变量 `PORT` 修改，例如 `PORT=9000 docker compose up -d`。当前镜像只包含静态播放器；服务端、数据库和在线协作完成后，`compose.yaml` 会扩展为完整服务的部署方式。
+
 ## 目录
 
 | 路径 | 内容 |
