@@ -1,0 +1,18 @@
+{
+  "name": "@xivstrat/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@xivstrat/diagram-core": "0.1.0",
+    "@xivstrat/diagram-editor": "0.1.0",
+    "vue": "3.5.48",
+    "y-websocket": "^3.1.0",
+    "yjs": "13.6.33"
+  }
+}

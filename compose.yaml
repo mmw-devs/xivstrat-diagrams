@@ -1,13 +1,22 @@
 services:
-  web:
+  xivstrat:
     build: .
     image: xivstrat-diagrams:local
     ports:
-      - "${PORT:-8080}:80"
+      - "${PORT:-8080}:8787"
+    environment:
+      PORT: 8787
+      HOST: 0.0.0.0
+      DATA_DIR: /data
+    volumes:
+      - xivstrat-data:/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8787/"]
       interval: 10s
       timeout: 3s
       retries: 3
       start_period: 5s
+
+volumes:
+  xivstrat-data:

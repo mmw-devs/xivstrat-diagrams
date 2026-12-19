@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "XivStrat 动态站位图：场景格式、渲染核心与编辑器",
+  "description": "XivStrat 动态站位图：场景格式、渲染核心、编辑器、服务端与在线协作前端",
   "engines": {
     "node": ">=24"
   },
@@ -12,11 +12,18 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "npm run dev -w @xivstrat/playground",
-    "build": "npm run build -w @xivstrat/playground",
+    "dev": "npm run dev -w @xivstrat/web",
+    "dev:web": "npm run dev -w @xivstrat/web",
+    "dev:server": "npm run dev -w @xivstrat/server",
+    "dev:playground": "npm run dev -w @xivstrat/playground",
+    "build": "npm run build -w @xivstrat/web",
+    "build:web": "npm run build -w @xivstrat/web",
+    "build:playground": "npm run build -w @xivstrat/playground",
+    "start": "npm run start -w @xivstrat/server",
+    "start:server": "npm run start -w @xivstrat/server",
     "preview": "npm run preview -w @xivstrat/playground",
-    "test": "node --import tsx --test packages/diagram-core/test/*.test.ts",
-    "typecheck": "tsc -p packages/diagram-core/tsconfig.json --noEmit && vue-tsc -p apps/playground/tsconfig.json --noEmit",
+    "test": "node --import tsx --test packages/diagram-core/test/*.test.ts packages/diagram-editor/test/*.test.ts apps/server/test/*.test.ts",
+    "typecheck": "tsc -p packages/diagram-core/tsconfig.json --noEmit && tsc -p packages/diagram-editor/tsconfig.json --noEmit && vue-tsc -p apps/playground/tsconfig.json --noEmit && vue-tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/server/tsconfig.json --noEmit",
     "check": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
