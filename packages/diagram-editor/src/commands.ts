@@ -426,3 +426,28 @@ export function deleteStateField(
   });
   return true;
 }
+
+/** 按给定顺序重排步骤，并把原有升序时间槽重新分配给新顺序。 */
+export function reorderSteps(doc: Y.Doc, stepIds: string[], options: CommandOptions = {}): boolean {
+  const t = sceneTypes(doc);
+  if (!t) return false;
+  if (new Set(stepIds).size !== stepIds.length) return false;
+  if (stepIds.some((id) => !t.steps.has(id))) return false;
+  if (t.steps.size !== stepIds.length) return false;
+  const times: number[] = [];
+  t.steps.forEach((stepMap) => {
+    if (stepMap instanceof Y.Map) times.push(Number(stepMap.get("atMs")));
+  });
+  if (times.length !== stepIds.length || times.some((value) => !Number.isFinite(value))) return false;
+  times.sort((a, b) => a - b);
+  transact(doc, options, () => {
+    stepIds.forEach((id, index) => {
+      const stepMap = t.steps.get(id);
+      if (stepMap instanceof Y.Map) stepMap.set("atMs", times[index]!);
+    });
+    const currentOrder = t.stepOrder.toArray();
+    if (currentOrder.length > 0) t.stepOrder.delete(0, currentOrder.length);
+    t.stepOrder.push(stepIds);
+  });
+  return true;
+}

@@ -174,3 +174,19 @@ export function planRemoveStep(scene: Scene, stepId: string): ScenePlan {
   const validation = validateScene(candidate);
   return validation.ok ? { ok: true, scene: validation.scene } : { ok: false, issues: validation.issues };
 }
+
+/** 重排步骤：步骤内容随新顺序移动，原有一组时间槽按升序重新分配，保证场景仍按时间递增。 */
+export function planReorderSteps(scene: Scene, stepIds: string[]): ScenePlan {
+  const existing = scene.steps ?? [];
+  if (stepIds.length !== existing.length) return fail("步骤数量不一致", "invalid_order");
+  const existingIds = new Set(existing.map((step) => step.id));
+  if (new Set(stepIds).size !== stepIds.length || stepIds.some((id) => !existingIds.has(id))) {
+    return fail("步骤列表不完整或包含未知步骤", "invalid_order");
+  }
+  const times = existing.map((step) => step.atMs).sort((a, b) => a - b);
+  const byId = new Map(existing.map((step) => [step.id, step]));
+  const candidate = structuredClone(scene);
+  candidate.steps = stepIds.map((id, index) => ({ ...structuredClone(byId.get(id)!), atMs: times[index]! }));
+  const validation = validateScene(candidate);
+  return validation.ok ? { ok: true, scene: validation.scene } : { ok: false, issues: validation.issues };
+}

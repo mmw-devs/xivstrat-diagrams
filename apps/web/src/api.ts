@@ -47,7 +47,8 @@ export type StructureOp =
       patch: Partial<Omit<Step, "id">>;
       expectedAtMs?: number;
     }
-  | { type: "remove-step"; stepId: string };
+  | { type: "remove-step"; stepId: string }
+  | { type: "reorder-steps"; stepIds: string[] };
 
 export class ApiError extends Error {
   constructor(
