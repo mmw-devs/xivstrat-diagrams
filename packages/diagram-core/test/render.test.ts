@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  parseScene,
+  renderSceneSvg,
+  validateScene,
+  type Scene,
+} from "../src/index.ts";
+import { baseScene } from "./fixtures.ts";
+
+function swapScene(): Scene {
+  const raw: unknown = JSON.parse(
+    readFileSync(new URL("../../../examples/swap.scene.json", import.meta.url), "utf8"),
+  );
+  const result = validateScene(raw);
+  if (!result.ok) assert.fail(result.issues.map((issue) => issue.message).join("\n"));
+  return result.scene;
+}
+
+test("渲染：隐藏对象不出现，出现后带 data-id 可被定位", () => {
+  const scene = parseScene(baseScene());
+  const atZero = renderSceneSvg(scene, 0);
+  assert.match(atZero, /^<svg /);
+  assert.match(atZero, /viewBox="0 0 200 200"/);
+  assert.match(atZero, /data-id="a"/);
+  assert.match(atZero, /data-id="b"/);
+  assert.doesNotMatch(atZero, /data-id="z"/);
+
+  const afterShow = renderSceneSvg(scene, 1000);
+  assert.match(afterShow, /data-id="z"/);
+  assert.match(afterShow, /<circle cx="100" cy="100" r="30"/);
+});
+
+test("渲染：线性过渡中角色坐标随采样时刻变化", () => {
+  const scene = parseScene(baseScene());
+  const midway = renderSceneSvg(scene, 1500);
+  assert.match(midway, /data-id="a"><circle cx="100" cy="100"/);
+});
+
+test("渲染：文本被 XML 转义", () => {
+  const scene = parseScene({
+    version: "diagram/0.1",
+    arena: { width: 200, height: 200 },
+    objects: [
+      { id: "note", kind: "label", text: "<b>&\"x\"</b>" },
+      { id: "player", kind: "actor", role: "player", label: "<A>" },
+    ],
+    keyframes: [
+      {
+        id: "k0",
+        atMs: 0,
+        states: { note: { x: 50, y: 50 }, player: { x: 100, y: 100 } },
+      },
+    ],
+  });
+  const svg = renderSceneSvg(scene, 0);
+  assert.match(svg, /&lt;b&gt;&amp;&quot;x&quot;&lt;\/b&gt;/);
+  assert.match(svg, />&lt;A&gt;<\/text>/);
+  assert.doesNotMatch(svg, /<b>/);
+});
+
+test("渲染：覆盖全部图元、背景素材与箭头线", () => {
+  const scene = parseScene({
+    version: "diagram/0.1",
+    title: "图元全集",
+    arena: {
+      width: 400,
+      height: 300,
+      background: { assetId: "arena-1" },
+    },
+    objects: [
+      { id: "boss", kind: "actor", role: "boss", label: "BOSS", tone: "boss" },
+      { id: "waymark", kind: "actor", role: "waymark", label: "1" },
+      { id: "marker", kind: "actor", role: "marker", label: "P" },
+      { id: "note", kind: "label", text: "集合", tone: "info" },
+      { id: "circle", kind: "shape", shape: "circle", radius: 20, layer: 1 },
+      { id: "ring", kind: "shape", shape: "ring", innerRadius: 10, outerRadius: 30 },
+      {
+        id: "sector",
+        kind: "shape",
+        shape: "sector",
+        radius: 40,
+        angle: 90,
+        label: "扇形",
+      },
+      {
+        id: "line",
+        kind: "shape",
+        shape: "line",
+        length: 80,
+        width: 20,
+        arrow: true,
+        label: "直线",
+        tone: "warning",
+      },
+    ],
+    keyframes: [
+      {
+        id: "k0",
+        atMs: 0,
+        states: {
+          boss: { x: 200, y: 150 },
+          waymark: { x: 100, y: 100 },
+          marker: { x: 300, y: 100 },
+          note: { x: 200, y: 40 },
+          circle: { x: 60, y: 60 },
+          ring: { x: 340, y: 60 },
+          sector: { x: 200, y: 150, rotation: 45 },
+          line: { x: 200, y: 250, rotation: 90 },
+        },
+      },
+    ],
+  });
+
+  const svg = renderSceneSvg(scene, 0, {
+    assetUrl: (assetId) => `https://example.test/${assetId}.png`,
+  });
+  assert.match(svg, /<image href="https:\/\/example\.test\/arena-1\.png"/);
+  assert.match(svg, /data-id="boss"/);
+  assert.match(svg, /data-id="waymark"><polygon/);
+  assert.match(svg, /data-id="marker"><circle/);
+  assert.match(svg, /data-id="note"/);
+  assert.match(svg, /data-id="ring"><path[^>]*fill-rule="evenodd"/);
+  assert.match(svg, /data-id="sector"><path /);
+  assert.match(svg, /data-id="line"><polygon[^>]*\/><polygon/);
+  assert.match(svg, /扇形/);
+  assert.match(svg, /直线/);
+  assert.doesNotMatch(svg, /NaN|undefined/);
+
+  // 不提供素材解析时不渲染背景图。
+  assert.doesNotMatch(renderSceneSvg(scene, 0), /<image /);
+});
+
+test("渲染：示例场景的关键步骤画面正确", () => {
+  const scene = swapScene();
+  const hidden = [0, 6200, 8000];
+  const shown = [1200, 4800];
+
+  for (const time of hidden) {
+    const svg = renderSceneSvg(scene, time);
+    assert.match(svg, /viewBox="0 0 600 600"/);
+    assert.doesNotMatch(svg, /data-id="zone"/, `t=${time} 不应渲染红圈`);
+  }
+  for (const time of shown) {
+    const svg = renderSceneSvg(scene, time);
+    assert.match(svg, /data-id="zone"/, `t=${time} 应渲染红圈`);
+  }
+
+  const locked = renderSceneSvg(scene, 1200);
+  assert.match(locked, /data-id="MT"><circle cx="91.5" cy="275.5"/);
+  const stacked = renderSceneSvg(scene, 8000);
+  assert.match(stacked, /data-id="MT"><circle cx="226.5" cy="275"/);
+});

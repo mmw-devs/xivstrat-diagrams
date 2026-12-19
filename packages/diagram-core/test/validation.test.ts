@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  SceneValidationError,
+  parseScene,
+  validateScene,
+  type ValidationResult,
+} from "../src/index.ts";
+import { baseScene } from "./fixtures.ts";
+
+function failingCodes(input: unknown): string[] {
+  const result = validateScene(input);
+  assert.equal(result.ok, false, "期望校验失败");
+  return (result as Extract<ValidationResult, { ok: false }>).issues.map((issue) => issue.code);
+}
+
+function mutated(mutator: (scene: any) => void): unknown {
+  const scene = baseScene();
+  mutator(scene);
+  return scene;
+}
+
+test("示例场景（双组换边）通过校验并保留 9 个对象、5 个步骤", () => {
+  const raw: unknown = JSON.parse(
+    readFileSync(new URL("../../../examples/swap.scene.json", import.meta.url), "utf8"),
+  );
+  const result = validateScene(raw);
+  if (!result.ok) {
+    assert.fail(result.issues.map((issue) => issue.message).join("\n"));
+  }
+  assert.equal(result.scene.objects.length, 9);
+  assert.equal(result.scene.steps?.length, 5);
+  assert.equal(result.scene.keyframes.length, 5);
+  assert.equal(result.scene.keyframes.at(-1)?.atMs, 8000);
+});
+
+test("结构校验拒绝未知字段、错误版本与非法 ID", () => {
+  assert.ok(failingCodes(mutated((scene) => (scene.extra = 1))).includes("schema"));
+  assert.ok(failingCodes(mutated((scene) => (scene.version = "swap-demo/1"))).includes("schema"));
+  assert.ok(
+    failingCodes(mutated((scene) => (scene.objects[0].id = "bad id"))).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(mutated((scene) => (scene.keyframes[0].atMs = 10))).includes(
+      "first-keyframe-time",
+    ),
+  );
+});
+
+test("对象与关键帧语义校验", () => {
+  assert.ok(
+    failingCodes(mutated((scene) => scene.objects.push({ ...scene.objects[0] }))).includes(
+      "duplicate-object-id",
+    ),
+  );
+  assert.ok(
+    failingCodes(mutated((scene) => delete scene.keyframes[0].states.z)).includes(
+      "first-keyframe-missing-state",
+    ),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) => (scene.keyframes[1].states.ghost = { x: 1, y: 1 })),
+    ).includes("unknown-state-object"),
+  );
+  assert.ok(
+    failingCodes(mutated((scene) => (scene.keyframes[0].states.a.x = 300))).includes(
+      "state-out-of-arena",
+    ),
+  );
+  assert.ok(
+    failingCodes(mutated((scene) => (scene.keyframes[1].atMs = 0))).includes(
+      "keyframe-time-order",
+    ),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) =>
+        scene.objects.push({
+          id: "ring",
+          kind: "shape",
+          shape: "ring",
+          innerRadius: 30,
+          outerRadius: 20,
+        }),
+      ),
+    ).includes("ring-radius"),
+  );
+});
+
+test("过渡语义校验", () => {
+  assert.ok(
+    failingCodes(
+      mutated((scene) => (scene.keyframes[2].transitions.a = { mode: "via" })),
+    ).includes("via-required"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated(
+        (scene) => (scene.keyframes[2].transitions.a = { mode: "linear", via: [[10, 10]] }),
+      ),
+    ).includes("via-mode-mismatch"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) => (scene.keyframes[2].transitions.a = { mode: "hold", startAtMs: 1200 })),
+    ).includes("timing-not-supported"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated(
+        (scene) =>
+          (scene.keyframes[2].transitions.a = {
+            mode: "linear",
+            startAtMs: 0,
+            endAtMs: 0,
+          }),
+      ),
+    ).includes("transition-start-range"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated(
+        (scene) =>
+          (scene.keyframes[2].transitions.a = {
+            mode: "linear",
+            startAtMs: 1500,
+            endAtMs: 1200,
+          }),
+      ),
+    ).includes("transition-empty-range"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated(
+        (scene) =>
+          (scene.keyframes[2].transitions.a = {
+            mode: "linear",
+            startAtMs: 2600,
+            endAtMs: 2800,
+          }),
+      ),
+    ).includes("transition-start-range"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated(
+        (scene) => (scene.keyframes[2].transitions.a = { mode: "via", via: [[999, 10]] }),
+      ),
+    ).includes("via-out-of-arena"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) => (scene.keyframes[2].transitions.a = { mode: "via", via: [] })),
+    ).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) => {
+        delete scene.keyframes[2].states.a;
+        scene.keyframes[2].transitions.a = { mode: "via", via: [[10, 10]] };
+      }),
+    ).includes("transition-without-state"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) => (scene.keyframes[0].transitions = { a: { mode: "hold" } })),
+    ).includes("first-keyframe-transition"),
+  );
+});
+
+test("步骤校验", () => {
+  assert.ok(
+    failingCodes(mutated((scene) => (scene.steps[1].atMs = 5000))).includes(
+      "step-out-of-range",
+    ),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) => {
+        scene.steps[0].atMs = 1800;
+        scene.steps[1].atMs = 100;
+      }),
+    ).includes("step-order"),
+  );
+  assert.ok(
+    failingCodes(mutated((scene) => (scene.steps[1].id = scene.steps[0].id))).includes(
+      "duplicate-step-id",
+    ),
+  );
+});
+
+test("合法场景能被 parseScene 接受；非法场景抛出带清单的 SceneValidationError", () => {
+  const scene = parseScene(baseScene());
+  assert.equal(scene.title, "基础场景");
+
+  assert.throws(
+    () => parseScene(mutated((s) => delete s.keyframes[0].states.z)),
+    (error: unknown) => {
+      assert.ok(error instanceof SceneValidationError);
+      assert.ok(error.issues.some((issue) => issue.code === "first-keyframe-missing-state"));
+      return true;
+    },
+  );
+});
+
+test("延迟起止的过渡可以通过校验", () => {
+  const scene = parseScene(
+    mutated((s) => {
+      s.keyframes[2].transitions.a = { mode: "linear", startAtMs: 1200, endAtMs: 1800 };
+    }),
+  );
+  assert.equal(scene.keyframes[2]?.transitions?.a?.mode, "linear");
+});

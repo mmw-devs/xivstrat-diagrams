@@ -1,0 +1,46 @@
+export {
+  SCENE_VERSION,
+  TONES,
+  arenaSchema,
+  keyframeSchema,
+  objectSchema,
+  pointSchema,
+  sceneSchema,
+  shapeSchema,
+  stateSchema,
+  stepSchema,
+  transitionSchema,
+  type ActorObject,
+  type Arena,
+  type Keyframe,
+  type LabelObject,
+  type Point,
+  type Scene,
+  type SceneObject,
+  type SceneState,
+  type ShapeObject,
+  type Step,
+  type Tone,
+  type Transition,
+} from "./schema.ts";
+export {
+  SceneValidationError,
+  parseScene,
+  validateScene,
+  type Issue,
+  type ValidationResult,
+} from "./validation.ts";
+export {
+  findActiveStepIndex,
+  getSceneDuration,
+  sampleScene,
+  type Pose,
+  type SampledFrame,
+} from "./sample.ts";
+export {
+  TONE_STYLES,
+  renderFrameSvg,
+  renderSceneSvg,
+  type RenderOptions,
+  type RenderResult,
+} from "./svg.ts";

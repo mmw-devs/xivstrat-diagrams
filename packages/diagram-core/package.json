@@ -1,0 +1,17 @@
+{
+  "name": "@xivstrat/diagram-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "动态站位图场景格式、时间采样与 SVG 渲染（纯 TypeScript，无 DOM 依赖）",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "types": "./src/index.ts",
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

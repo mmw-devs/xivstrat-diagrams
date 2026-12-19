@@ -1,0 +1,136 @@
+{
+  "version": "diagram/0.1",
+  "title": "双组换边（示例数据）",
+  "arena": {
+    "width": 600,
+    "height": 600
+  },
+  "objects": [
+    {
+      "id": "zone",
+      "kind": "shape",
+      "shape": "circle",
+      "radius": 93,
+      "tone": "danger",
+      "layer": 1
+    },
+    { "id": "MT", "kind": "actor", "role": "player", "tone": "team-a" },
+    { "id": "H1", "kind": "actor", "role": "player", "tone": "team-a" },
+    { "id": "D1", "kind": "actor", "role": "player", "tone": "team-a" },
+    { "id": "D3", "kind": "actor", "role": "player", "tone": "team-a" },
+    { "id": "ST", "kind": "actor", "role": "player", "tone": "team-b" },
+    { "id": "H2", "kind": "actor", "role": "player", "tone": "team-b" },
+    { "id": "D2", "kind": "actor", "role": "player", "tone": "team-b" },
+    { "id": "D4", "kind": "actor", "role": "player", "tone": "team-b" }
+  ],
+  "keyframes": [
+    {
+      "id": "ready",
+      "atMs": 0,
+      "states": {
+        "MT": { "x": 91.5, "y": 275.5 },
+        "H1": { "x": 140.5, "y": 275.5 },
+        "D1": { "x": 91.5, "y": 324.5 },
+        "D3": { "x": 140.5, "y": 324.5 },
+        "ST": { "x": 459.5, "y": 275.5 },
+        "H2": { "x": 508.5, "y": 275.5 },
+        "D2": { "x": 459.5, "y": 324.5 },
+        "D4": { "x": 508.5, "y": 324.5 },
+        "zone": { "x": 300, "y": 300, "visible": false }
+      }
+    },
+    {
+      "id": "lock",
+      "atMs": 1200,
+      "states": {
+        "zone": { "x": 300, "y": 300, "visible": true }
+      }
+    },
+    {
+      "id": "arrive",
+      "atMs": 4800,
+      "states": {
+        "MT": { "x": 459.5, "y": 275.5 },
+        "H1": { "x": 508.5, "y": 275.5 },
+        "D1": { "x": 459.5, "y": 324.5 },
+        "D3": { "x": 508.5, "y": 324.5 },
+        "ST": { "x": 91.5, "y": 275.5 },
+        "H2": { "x": 140.5, "y": 275.5 },
+        "D2": { "x": 91.5, "y": 324.5 },
+        "D4": { "x": 140.5, "y": 324.5 }
+      },
+      "transitions": {
+        "MT": {
+          "mode": "via",
+          "via": [[133.5, 159.5], [212.5, 99.5], [338.5, 99.5], [417.5, 159.5]]
+        },
+        "H1": {
+          "mode": "via",
+          "via": [[182.5, 159.5], [261.5, 99.5], [387.5, 99.5], [466.5, 159.5]]
+        },
+        "D1": {
+          "mode": "via",
+          "via": [[133.5, 208.5], [212.5, 148.5], [338.5, 148.5], [417.5, 208.5]]
+        },
+        "D3": {
+          "mode": "via",
+          "via": [[182.5, 208.5], [261.5, 148.5], [387.5, 148.5], [466.5, 208.5]]
+        },
+        "ST": {
+          "mode": "via",
+          "via": [[417.5, 391.5], [338.5, 451.5], [212.5, 451.5], [133.5, 391.5]]
+        },
+        "H2": {
+          "mode": "via",
+          "via": [[466.5, 391.5], [387.5, 451.5], [261.5, 451.5], [182.5, 391.5]]
+        },
+        "D2": {
+          "mode": "via",
+          "via": [[417.5, 440.5], [338.5, 500.5], [212.5, 500.5], [133.5, 440.5]]
+        },
+        "D4": {
+          "mode": "via",
+          "via": [[466.5, 440.5], [387.5, 500.5], [261.5, 500.5], [182.5, 440.5]]
+        }
+      }
+    },
+    {
+      "id": "clear",
+      "atMs": 6200,
+      "states": {
+        "zone": { "x": 300, "y": 300, "visible": false }
+      }
+    },
+    {
+      "id": "stack",
+      "atMs": 8000,
+      "states": {
+        "MT": { "x": 226.5, "y": 275 },
+        "H1": { "x": 275.5, "y": 275 },
+        "D1": { "x": 324.5, "y": 275 },
+        "D3": { "x": 373.5, "y": 275 },
+        "ST": { "x": 226.5, "y": 325 },
+        "H2": { "x": 275.5, "y": 325 },
+        "D2": { "x": 324.5, "y": 325 },
+        "D4": { "x": 373.5, "y": 325 }
+      },
+      "transitions": {
+        "MT": { "mode": "linear" },
+        "H1": { "mode": "linear" },
+        "D1": { "mode": "linear" },
+        "D3": { "mode": "linear" },
+        "ST": { "mode": "linear" },
+        "H2": { "mode": "linear" },
+        "D2": { "mode": "linear" },
+        "D4": { "mode": "linear" }
+      }
+    }
+  ],
+  "steps": [
+    { "id": "ready", "title": "左右预站", "description": "MT 组在西，ST 组在东。", "atMs": 0 },
+    { "id": "lock", "title": "中场封锁", "description": "红圈出现，两组开始换边。", "atMs": 1200 },
+    { "id": "arrive", "title": "换边完成", "description": "停在对侧，等待红圈消失。", "atMs": 4800 },
+    { "id": "clear", "title": "封锁解除", "description": "确认红圈消失后再进入中场。", "atMs": 6200 },
+    { "id": "stack", "title": "场中集合", "description": "两组在场中会合。", "atMs": 8000 }
+  ]
+}

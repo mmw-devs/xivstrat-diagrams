@@ -1,0 +1,30 @@
+{
+  "name": "xivstrat-diagrams",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "XivStrat 动态站位图：场景格式、渲染核心与编辑器",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @xivstrat/playground",
+    "build": "npm run build -w @xivstrat/playground",
+    "preview": "npm run preview -w @xivstrat/playground",
+    "test": "node --import tsx --test packages/diagram-core/test/*.test.ts",
+    "typecheck": "tsc -p packages/diagram-core/tsconfig.json --noEmit && vue-tsc -p apps/playground/tsconfig.json --noEmit",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "@vitejs/plugin-vue": "6.1.2",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "vue-tsc": "3.4.3"
+  }
+}
