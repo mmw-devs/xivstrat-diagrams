@@ -95,9 +95,13 @@ function jumpToStep(index: number): void {
 watch(
   () => props.scene,
   (scene) => {
-    stop();
-    timeMs.value = 0;
-    if (scene && timeMs.value > getSceneDuration(scene)) timeMs.value = getSceneDuration(scene);
+    // 实时预览里场景会随别人编辑更新：保留当前播放时间，只在新总时长变短时收紧。
+    if (!scene) {
+      stop();
+      timeMs.value = 0;
+      return;
+    }
+    if (timeMs.value > getSceneDuration(scene)) timeMs.value = getSceneDuration(scene);
   },
 );
 

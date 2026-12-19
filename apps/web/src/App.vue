@@ -39,7 +39,8 @@ onBeforeUnmount(() => {
         <span>XivStrat 站位图</span>
       </a>
       <span class="spacer"></span>
-      <span v-if="route.kind === 'viewer'" class="tag">只读实时视图</span>
+      <span v-if="route.kind === 'viewer'" class="tag">实时预览</span>
+      <span v-else-if="route.kind === 'version'" class="tag">固定版本</span>
       <span v-else-if="route.kind === 'editor'" class="tag ok">编辑视图</span>
       <span v-else-if="route.kind === 'manage'" class="tag warn">管理视图</span>
       <button v-if="route.kind !== 'home'" class="btn small" type="button" @click="goHome">返回首页</button>
@@ -47,6 +48,12 @@ onBeforeUnmount(() => {
 
     <HomeView v-if="route.kind === 'home'" :key="`home-${locationKey}`" />
     <ViewerView v-else-if="route.kind === 'viewer'" :key="`s-${route.id}-${locationKey}`" :id="route.id" />
+    <ViewerView
+      v-else-if="route.kind === 'version'"
+      :key="`v-${route.id}-${route.version}-${locationKey}`"
+      :id="route.id"
+      :version="route.version"
+    />
     <EditorView v-else-if="route.kind === 'editor'" :key="`e-${route.id}-${locationKey}`" :id="route.id" />
     <ManageView v-else-if="route.kind === 'manage'" :key="`m-${route.id}-${locationKey}`" :id="route.id" />
     <div v-else class="page">

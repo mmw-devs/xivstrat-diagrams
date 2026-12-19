@@ -87,7 +87,7 @@ export function sampleScene(scene: Scene, requestedTimeMs: number): SampledFrame
  * 每个关键帧的完整姿态：本帧没写的对象沿用上一帧已经解析出的姿态。
  * 关键帧只存「变化」，解析后的结果保证任意时刻每个对象都有完整姿态。
  */
-function resolveKeyframes(scene: Scene): ResolvedKeyframes {
+export function resolveKeyframePoses(scene: Scene): Array<Record<string, Pose>> {
   const resolved: Array<Record<string, Pose>> = [];
   for (const [index, keyframe] of scene.keyframes.entries()) {
     const previous = resolved[index - 1] ?? {};
@@ -103,7 +103,11 @@ function resolveKeyframes(scene: Scene): ResolvedKeyframes {
     }
     resolved.push(current);
   }
-  return { keyframes: scene.keyframes, poses: resolved };
+  return resolved;
+}
+
+function resolveKeyframes(scene: Scene): ResolvedKeyframes {
+  return { keyframes: scene.keyframes, poses: resolveKeyframePoses(scene) };
 }
 
 function findKeyframeIndex(keyframes: Keyframe[], timeMs: number): number {

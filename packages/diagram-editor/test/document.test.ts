@@ -46,7 +46,7 @@ test("两个文档之间的增量同步与按来源撤销互不干扰", () => {
     true,
   );
   assert.equal(
-    setObjectState(docB, "k2", "b", { x: 40, y: 190 }, { origin: "user-b" }),
+    setObjectState(docB, "k2", "b", { x: 40, y: 190, rotation: 0, visible: true }, { origin: "user-b" }),
     true,
   );
 
@@ -60,6 +60,8 @@ test("两个文档之间的增量同步与按来源撤销互不干扰", () => {
   assert.deepEqual(afterSync.keyframes.find((item) => item.id === "k2")?.states.b, {
     x: 40,
     y: 190,
+    rotation: 0,
+    visible: true,
   });
 
   undoA.undo();
@@ -68,7 +70,7 @@ test("两个文档之间的增量同步与按来源撤销互不干扰", () => {
   };
   const k2 = afterUndoA.keyframes.find((item) => item.id === "k2")!;
   assert.deepEqual(k2.states.a, { x: 180, y: 180 });
-  assert.deepEqual(k2.states.b, { x: 40, y: 190 });
+  assert.deepEqual(k2.states.b, { x: 40, y: 190, rotation: 0, visible: true });
 
   undoA.redo();
   const afterRedo = readScene(docA) as {
@@ -143,4 +145,18 @@ test("客户端在收到服务端状态前不初始化文档", () => {
   const server = createSceneDoc(baseScene());
   Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
   assert.equal(validateSceneDoc(client).ok, true);
+});
+
+test("在缺少显式状态的关键帧修改单个字段时会补齐继承的 x/y 并通过校验", () => {
+  const doc = createSceneDoc(baseScene());
+  // k1 原本没有 a 的显式状态，只写 x 时也必须带上继承后的 y。
+  assert.equal(setObjectState(doc, "k1", "a", { x: 55 }), true);
+  const result = validateSceneDoc(doc);
+  assert.equal(result.ok, true);
+  const scene = readScene(doc) as {
+    keyframes: Array<{ id: string; states: Record<string, Record<string, unknown>> }>;
+  };
+  const k1a = scene.keyframes.find((item) => item.id === "k1")?.states.a;
+  assert.equal(k1a?.x, 55);
+  assert.equal(k1a?.y, 20);
 });

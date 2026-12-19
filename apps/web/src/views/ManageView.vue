@@ -17,6 +17,7 @@ const confirmingDelete = ref(false);
 const deleted = ref(false);
 const editLink = ref("");
 const copied = ref("");
+const copiedVersion = ref<number | null>(null);
 
 const editLinkUrl = computed(() => editLink.value);
 const canManage = computed(() => token.value.length > 0);
@@ -31,6 +32,18 @@ async function load(): Promise<void> {
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : "读取场景失败";
   }
+}
+
+function copyVersionLink(version: number): void {
+  navigator.clipboard
+    .writeText(`${window.location.origin}/v/${props.id}/${version}`)
+    .then(() => {
+      copiedVersion.value = version;
+      window.setTimeout(() => (copiedVersion.value = null), 2500);
+    })
+    .catch(() => {
+      copiedVersion.value = null;
+    });
 }
 
 function copyEditLink(): void {
@@ -108,7 +121,11 @@ onMounted(() => {
     <template v-else>
       <div class="card panel">
         <h1>{{ title || "管理场景" }}</h1>
-        <p class="muted mono" style="margin-top: 4px;">{{ id }}<span v-if="version !== null"> · 当前正式版本 v{{ version }}</span></p>
+        <p class="muted mono" style="margin-top: 4px;">{{ id }}<span v-if="version !== null"> · 最近已校验版本 v{{ version }}</span></p>
+        <div class="row" style="margin-top: 10px; gap: 8px;">
+          <a class="btn small" :href="`/s/${id}`" target="_blank" rel="noopener">打开实时预览</a>
+          <a v-if="version !== null" class="btn small" :href="`/v/${id}/${version}`" target="_blank" rel="noopener">打开固定版本 v{{ version }}</a>
+        </div>
         <p v-if="error" class="alert" style="margin-top: 12px;">{{ error }}</p>
         <p v-if="message" class="alert ok" style="margin-top: 12px;">{{ message }}</p>
       </div>
@@ -132,7 +149,7 @@ onMounted(() => {
 
         <section class="card panel">
           <h2>删除场景</h2>
-          <p class="muted">删除会移除场景、所有正式版本和实时房间，且不可恢复。</p>
+          <p class="muted">删除会移除场景、所有已校验版本和实时房间，且不可恢复。</p>
           <button class="btn danger" type="button" :disabled="busy || !canManage" @click="remove">
             {{ confirmingDelete ? "确认删除（点击这里最终确认）" : "删除这个场景" }}
           </button>
@@ -142,11 +159,15 @@ onMounted(() => {
 
       <section class="card panel" style="margin-top: 14px;">
         <h2>版本记录（{{ versions.length }}）</h2>
-        <p class="muted">每次内容通过校验且发生变化时生成一个不可修改的正式版本。</p>
+        <p class="muted">每次实时草稿通过校验且内容发生变化时生成一个不可修改的固定版本。链接 /v/场景 ID/版本号 不会随后续编辑变化。</p>
         <div v-if="versions.length" class="version-list">
           <div v-for="item in versions" :key="item.version" class="version-row">
             <span class="tag">v{{ item.version }}</span>
             <span class="muted">{{ new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false }) }}</span>
+            <a class="btn small" :href="`/v/${id}/${item.version}`" target="_blank" rel="noopener">打开固定版本</a>
+            <button class="btn small" type="button" @click="copyVersionLink(item.version)">
+              {{ copiedVersion === item.version ? "已复制链接" : "复制链接" }}
+            </button>
           </div>
         </div>
         <p v-else class="muted" style="margin-top: 8px;">暂无版本记录</p>

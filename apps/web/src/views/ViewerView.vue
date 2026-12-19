@@ -3,22 +3,23 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { Issue, Scene } from "@xivstrat/diagram-core";
 import { validateScene } from "@xivstrat/diagram-core";
 import { readScene } from "@xivstrat/diagram-editor";
-import { ApiError, getScene } from "../api";
+import { ApiError, getScene, getVersion } from "../api";
 import PlayerPanel from "../components/PlayerPanel.vue";
 import { connectRoom, readMembers, setLocalAwareness, type MemberInfo, type RoomConnection } from "../realtime";
 import { getName } from "../storage";
 
-const props = defineProps<{ id: string }>();
+const props = defineProps<{ id: string; version?: number }>();
 
 const scene = ref<Scene | null>(null);
 const version = ref<number | null>(null);
 const error = ref("");
 const connection = ref<"connecting" | "connected" | "closed">("connecting");
-const synced = ref(false);
+const synced = ref(props.version === undefined);
 const invalidIssues = ref<Issue[]>([]);
 const members = ref<MemberInfo[]>([]);
 const copied = ref("");
 const pageUrl = computed(() => window.location.href);
+const fixedVersion = computed(() => props.version !== undefined);
 
 let room: RoomConnection | null = null;
 let versionTimer = 0;
@@ -53,7 +54,7 @@ async function refreshVersion(): Promise<void> {
 async function copyLink(): Promise<void> {
   try {
     await navigator.clipboard.writeText(pageUrl.value);
-    copied.value = "已复制只读链接";
+    copied.value = "已复制链接";
   } catch {
     copied.value = "无法自动复制，请手动复制地址栏里的链接";
   }
@@ -62,11 +63,19 @@ async function copyLink(): Promise<void> {
 
 onMounted(async () => {
   try {
+    if (props.version !== undefined) {
+      const fixed = await getVersion(props.id, props.version);
+      const validation = validateScene(fixed.scene);
+      if (!validation.ok) throw new Error("这个版本未通过校验");
+      scene.value = validation.scene;
+      version.value = fixed.version;
+      return;
+    }
     const view = await getScene(props.id);
     version.value = view.version;
     if (!scene.value) scene.value = validateScene(view.scene).ok ? view.scene : null;
   } catch (err) {
-    error.value = err instanceof ApiError ? err.message : "读取场景失败";
+    error.value = err instanceof ApiError ? err.message : err instanceof Error ? err.message : "读取场景失败";
     return;
   }
 
@@ -79,6 +88,7 @@ onMounted(async () => {
   });
   room.provider.on("connection-close", () => {
     connection.value = "closed";
+    synced.value = false;
   });
   room.provider.on("sync", (isSynced: boolean) => {
     synced.value = isSynced;
@@ -115,11 +125,17 @@ onBeforeUnmount(() => {
         <div class="grow">
           <h1>{{ scene?.title || "站位图" }}</h1>
           <div class="row" style="margin-top: 6px; gap: 8px;">
-            <span class="tag" :class="{ ok: synced, warn: !synced }">
-              {{ synced ? "实时同步中" : connection === "connected" ? "正在同步场景…" : "正在连接实时房间…" }}
-            </span>
-            <span v-if="version !== null" class="tag">正式版本 v{{ version }}</span>
-            <span class="muted">只读视图 · 你可以观看播放，不能修改场景</span>
+            <template v-if="fixedVersion">
+              <span class="tag ok">固定版本 v{{ version ?? props.version }}</span>
+              <span class="muted">此版本不会随后续编辑变化</span>
+            </template>
+            <template v-else>
+              <span class="tag" :class="{ ok: synced, warn: !synced }">
+                {{ synced ? "实时预览中" : connection === "connected" ? "正在同步场景…" : "正在连接实时房间…" }}
+              </span>
+              <span v-if="version !== null" class="tag">自动校验版本 v{{ version }}</span>
+              <span class="muted">实时预览 · 编辑者继续修改时画面会更新</span>
+            </template>
           </div>
         </div>
         <div class="row">
@@ -129,7 +145,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="invalidIssues.length" class="alert" style="margin-bottom: 12px;">
-        当前协作内容暂时未通过校验，画面保持在上一个有效版本：
+        当前协作草稿暂时未通过校验，画面保持在最近一次已校验版本：
         <ul>
           <li v-for="(issue, index) in invalidIssues.slice(0, 4)" :key="index">{{ issue.message }}</li>
         </ul>
@@ -139,7 +155,7 @@ onBeforeUnmount(() => {
         <section class="card panel grow">
           <PlayerPanel :scene="scene" />
         </section>
-        <aside class="card panel members">
+        <aside v-if="!fixedVersion" class="card panel members">
           <h2>在线成员（{{ members.length }}）</h2>
           <div v-if="members.length" class="member-list">
             <div v-for="member in members" :key="member.clientId" class="member">

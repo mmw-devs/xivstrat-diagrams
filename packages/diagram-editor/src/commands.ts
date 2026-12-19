@@ -188,6 +188,38 @@ export function removeObject(doc: Y.Doc, objectId: string, options: CommandOptio
   return true;
 }
 
+const DEFAULT_POSE = { x: 0, y: 0, rotation: 0, visible: true };
+
+function readNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function readVisible(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+/** 读取对象在指定关键帧上的完整继承姿态（含本帧已写的部分字段）。 */
+function inheritedPose(t: SceneTypes, keyframeId: string, objectId: string): SceneState {
+  let pose: SceneState = { ...DEFAULT_POSE };
+  for (const id of sortedKeyframeIds(t)) {
+    const keyframeMap = t.keyframes.get(id);
+    if (keyframeMap instanceof Y.Map) {
+      const states = keyframeMap.get("states");
+      const stateMap = states instanceof Y.Map ? states.get(objectId) : null;
+      if (stateMap instanceof Y.Map) {
+        pose = {
+          x: readNumber(stateMap.get("x"), pose.x ?? 0),
+          y: readNumber(stateMap.get("y"), pose.y ?? 0),
+          rotation: readNumber(stateMap.get("rotation"), pose.rotation ?? 0),
+          visible: readVisible(stateMap.get("visible"), pose.visible ?? true),
+        };
+      }
+    }
+    if (id === keyframeId) break;
+  }
+  return pose;
+}
+
 export function setObjectState(
   doc: Y.Doc,
   keyframeId: string,
@@ -203,16 +235,32 @@ export function setObjectState(
   const states = keyframeMap.get("states");
   if (!(states instanceof Y.Map)) return false;
 
+  const base = inheritedPose(t, keyframeId, objectId);
+  const merged: SceneState = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined) (merged as unknown as Record<string, unknown>)[key] = value;
+  }
+
   transact(doc, options, () => {
     let stateMap = states.get(objectId);
-    if (!(stateMap instanceof Y.Map)) {
+    const exists = stateMap instanceof Y.Map;
+    if (!exists) {
       stateMap = new Y.Map<any>();
       states.set(objectId, stateMap);
     }
+    const map = stateMap as YMap;
+    // 只写本次修改的字段，尽量让并发编辑不同字段能按字段合并。
+    // 新建状态表时必须带齐校验要求的 x/y（取继承后的值）。
+    if (!exists || !map.has("x")) map.set("x", merged.x ?? base.x ?? 0);
+    if (!exists || !map.has("y")) map.set("y", merged.y ?? base.y ?? 0);
     for (const [key, value] of Object.entries(patch)) {
-      const map = stateMap as YMap;
-      if (value === undefined) map.delete(key);
-      else map.set(key, value);
+      if (key === "x" || key === "y") {
+        if (value !== undefined && typeof value === "number") map.set(key, value);
+      } else if (value === undefined) {
+        map.delete(key);
+      } else {
+        map.set(key, value);
+      }
     }
   });
   return true;
@@ -230,22 +278,21 @@ export function setTransition(
   if (!t.objects.has(objectId)) return false;
   const keyframeMap = t.keyframes.get(keyframeId);
   if (!(keyframeMap instanceof Y.Map)) return false;
-  let transitions = keyframeMap.get("transitions");
-  if (!(transitions instanceof Y.Map)) {
-    if (transition === null) return true;
-    const created = new Y.Map<any>();
-    keyframeMap.set("transitions", created);
-    transitions = created;
-  }
+  if (transition === null && !(keyframeMap.get("transitions") instanceof Y.Map)) return true;
   transact(doc, options, () => {
+    let transitions = keyframeMap.get("transitions");
+    if (!(transitions instanceof Y.Map)) {
+      transitions = new Y.Map<any>();
+      keyframeMap.set("transitions", transitions);
+    }
     if (transition === null) {
-      transitions.delete(objectId);
+      (transitions as YMap).delete(objectId);
       return;
     }
-    let transitionMap = transitions.get(objectId);
+    let transitionMap = (transitions as YMap).get(objectId);
     if (!(transitionMap instanceof Y.Map)) {
       transitionMap = new Y.Map<any>();
-      transitions.set(objectId, transitionMap);
+      (transitions as YMap).set(objectId, transitionMap);
     }
     writeTransition(transitionMap as YMap, transition);
   });
@@ -263,15 +310,13 @@ function buildKeyframeMap(keyframe: Keyframe): YMap {
     states.set(objectId, stateMap);
   }
   map.set("states", states);
-  if (keyframe.transitions) {
-    const transitions = new Y.Map<any>();
-    for (const [objectId, transition] of Object.entries(keyframe.transitions)) {
-      const transitionMap = new Y.Map<any>();
-      setDefined(transitionMap, transition as unknown as Record<string, unknown>);
-      transitions.set(objectId, transitionMap);
-    }
-    map.set("transitions", transitions);
+  const transitions = new Y.Map<any>();
+  for (const [objectId, transition] of Object.entries(keyframe.transitions ?? {})) {
+    const transitionMap = new Y.Map<any>();
+    setDefined(transitionMap, transition as unknown as Record<string, unknown>);
+    transitions.set(objectId, transitionMap);
   }
+  map.set("transitions", transitions);
   return map;
 }
 

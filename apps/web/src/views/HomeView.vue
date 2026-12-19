@@ -102,6 +102,11 @@ function openLink(): void {
     error.value = "链接格式不正确";
     return;
   }
+  const versionMatch = /^\/v\/([A-Za-z0-9_-]+)\/(\d+)\/?$/.exec(url.pathname);
+  if (versionMatch) {
+    navigate(`/v/${versionMatch[1]}/${versionMatch[2]}`);
+    return;
+  }
   const match = /^\/(s|e|m)\/([A-Za-z0-9_-]+)\/?$/.exec(url.pathname);
   if (match) {
     const kind = match[1]!;
@@ -135,7 +140,7 @@ function openLink(): void {
     navigate(token ? `/e/${raw}#${token}` : `/s/${raw}`);
     return;
   }
-  error.value = "无法识别这个链接。支持 /s/…、/e/…#令牌、/m/…#令牌 或场景 ID。";
+  error.value = "无法识别这个链接。支持 /s/…、/v/…/版本号、/e/…#令牌、/m/…#令牌 或场景 ID。";
 }
 
 function openRecent(id: string): void {
@@ -224,7 +229,8 @@ function formatDate(iso: string): string {
     <section class="card panel help">
       <h2>三种链接各做什么</h2>
       <div class="help-grid">
-        <div><span class="tag">只读</span><p><b>/s/场景 ID</b><br />任何人拿到都能观看实时播放，但改不了。</p></div>
+        <div><span class="tag">实时预览</span><p><b>/s/场景 ID</b><br />任何人拿到都能观看实时预览，编辑者继续修改时画面会更新。</p></div>
+        <div><span class="tag">固定版本</span><p><b>/v/场景 ID/版本号</b><br />每次草稿通过校验且内容变化时生成，链接不会随后续编辑变化。</p></div>
         <div><span class="tag ok">编辑</span><p><b>/e/场景 ID#编辑令牌</b><br />能进入编辑器，多人同时改会实时合并。管理员可以轮换令牌，让旧链接失效。</p></div>
         <div><span class="tag warn">管理</span><p><b>/m/场景 ID#管理令牌</b><br />只能轮换编辑令牌或删除场景，不能编辑内容。创建时只显示一次，请妥善保存。</p></div>
       </div>

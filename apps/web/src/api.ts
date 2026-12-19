@@ -1,4 +1,4 @@
-import type { Scene } from "@xivstrat/diagram-core";
+import type { Scene, SceneObject, SceneState, Step } from "@xivstrat/diagram-core";
 
 export interface SceneView {
   id: string;
@@ -23,6 +23,31 @@ export interface VersionSummary {
   version: number;
   createdAt: string;
 }
+
+export type StructureOp =
+  | {
+      type: "add-keyframe";
+      keyframe: {
+        id: string;
+        atMs: number;
+        states: Record<string, { x: number; y: number; rotation?: number; visible?: boolean }>;
+        transitions?: Record<string, unknown>;
+      };
+      expectedLastId: string;
+      expectedLastAtMs: number;
+    }
+  | { type: "remove-keyframe"; keyframeId: string; expectedAtMs: number }
+  | { type: "update-keyframe-time"; keyframeId: string; atMs: number; expectedAtMs: number }
+  | { type: "add-object"; object: SceneObject; pose: SceneState; keyframeId?: string }
+  | { type: "remove-object"; objectId: string }
+  | { type: "add-step"; step: Step }
+  | {
+      type: "update-step";
+      stepId: string;
+      patch: Partial<Omit<Step, "id">>;
+      expectedAtMs?: number;
+    }
+  | { type: "remove-step"; stepId: string };
 
 export class ApiError extends Error {
   constructor(
@@ -110,5 +135,16 @@ export function listVersions(id: string): Promise<{ versions: VersionSummary[] }
 export function getVersion(id: string, version: number): Promise<{ version: number; scene: Scene; createdAt: string }> {
   return request<{ version: number; scene: Scene; createdAt: string }>(
     `/api/scenes/${encodeURIComponent(id)}/versions/${version}`,
+  );
+}
+
+export function applyStructure(
+  id: string,
+  editToken: string,
+  op: StructureOp,
+): Promise<{ ok: true; keyframeId?: string }> {
+  return request<{ ok: true; keyframeId?: string }>(
+    `/api/scenes/${encodeURIComponent(id)}/structure`,
+    jsonInit("POST", { op }, editToken),
   );
 }

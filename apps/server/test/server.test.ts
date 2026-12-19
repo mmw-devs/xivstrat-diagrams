@@ -10,8 +10,13 @@ import * as awarenessProtocol from "y-protocols/awareness";
 import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import { baseScene } from "../../../packages/diagram-core/test/fixtures.ts";
-import { readScene, setObjectState } from "../../../packages/diagram-editor/src/index.ts";
-import { createApp, type App } from "../src/app.ts";
+import {
+  planAddKeyframe,
+  readScene,
+  setObjectState,
+  setTransition,
+} from "../../../packages/diagram-editor/src/index.ts";
+import { createApp, type App, type AppOptions } from "../src/app.ts";
 
 interface ApiResult {
   status: number;
@@ -130,9 +135,12 @@ class TestClient {
   }
 }
 
-async function setup(t: import("node:test").TestContext): Promise<{ app: App; baseUrl: string }> {
+async function setup(
+  t: import("node:test").TestContext,
+  options: Partial<Omit<AppOptions, "dataDir" | "webRoot">> = {},
+): Promise<{ app: App; baseUrl: string }> {
   const dir = await mkdtemp(join(tmpdir(), "xivstrat-server-"));
-  const app = createApp({ dataDir: dir, webRoot: join(dir, "missing-web"), saveDelayMs: 40 });
+  const app = createApp({ dataDir: dir, webRoot: join(dir, "missing-web"), saveDelayMs: 40, ...options });
   const port = await app.listen(0, "127.0.0.1");
   t.after(async () => {
     await app.close();
@@ -397,4 +405,340 @@ test("编辑令牌校验接口只回答是否有效", async (t) => {
   assert.deepEqual(missingToken.body, { valid: false });
   const missingScene = await api(baseUrl, "POST", `/api/scenes/nope/edit-token/verify`, { token: "x" });
   assert.equal(missingScene.status, 404);
+});
+
+test("结构性修改由服务端串行校验，同时追加关键帧只有一个成功", async (t) => {
+  const { app, baseUrl } = await setup(t);
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const port = new URL(baseUrl).port;
+  const url = `ws://127.0.0.1:${port}/ws/${id}?edit=${editToken}`;
+  const alice = new TestClient(url);
+  const bob = new TestClient(url);
+  t.after(async () => {
+    await alice.close();
+    await bob.close();
+  });
+  await waitFor(
+    () => (readScene(alice.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 3,
+    3000,
+    "alice sync",
+  );
+  await waitFor(
+    () => (readScene(bob.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 3,
+    3000,
+    "bob sync",
+  );
+  const current = readScene(alice.doc) as Parameters<typeof planAddKeyframe>[0];
+  const planA = planAddKeyframe(current, { id: "k-add-a" });
+  const planB = planAddKeyframe(current, { id: "k-add-b" });
+  assert.ok(planA.ok && planB.ok);
+  const last = current.keyframes[current.keyframes.length - 1]!;
+  const op = (keyframe: unknown) => ({
+    type: "add-keyframe" as const,
+    keyframe,
+    expectedLastId: last.id,
+    expectedLastAtMs: last.atMs,
+  });
+  const [resultA, resultB] = await Promise.all([
+    api(baseUrl, "POST", `/api/scenes/${id}/structure`, { op: op(planA.keyframe) }, editToken),
+    api(baseUrl, "POST", `/api/scenes/${id}/structure`, { op: op(planB.keyframe) }, editToken),
+  ]);
+  assert.deepEqual([resultA.status, resultB.status].sort(), [200, 409]);
+  await waitFor(
+    () => (readScene(alice.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 4,
+    3000,
+    "single added keyframe synced",
+  );
+  await waitFor(
+    () => (readScene(bob.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 4,
+    3000,
+    "single added keyframe synced to bob",
+  );
+  await waitFor(async () => {
+    const view = await api(baseUrl, "GET", `/api/scenes/${id}`);
+    return view.body?.version === 2;
+  }, 3000, "structure version saved");
+  const saved = await api(baseUrl, "GET", `/api/scenes/${id}`);
+  assert.equal(saved.body.scene.keyframes.length, 4);
+  app.rooms.flush(id);
+});
+
+test("两人同时给不同对象首次设置过渡，合并后两张过渡都保留", async (t) => {
+  const { app, baseUrl } = await setup(t);
+  const scene = baseScene();
+  delete scene.keyframes[2]!.transitions;
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene });
+  const { id, editToken } = created.body;
+  const port = new URL(baseUrl).port;
+  const url = `ws://127.0.0.1:${port}/ws/${id}?edit=${editToken}`;
+  const alice = new TestClient(url);
+  const bob = new TestClient(url);
+  t.after(async () => {
+    await alice.close();
+    await bob.close();
+  });
+  await waitFor(
+    () => (readScene(alice.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 3,
+    3000,
+    "alice sync",
+  );
+  await waitFor(
+    () => (readScene(bob.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 3,
+    3000,
+    "bob sync",
+  );
+  setTransition(alice.doc, "k2", "a", { mode: "cut" }, { origin: "alice" });
+  setTransition(bob.doc, "k2", "b", { mode: "hold" }, { origin: "bob" });
+  await waitFor(() => {
+    const current = readScene(alice.doc) as {
+      keyframes?: Array<{ id: string; transitions?: Record<string, { mode: string }> }>;
+    } | null;
+    const k2 = current?.keyframes?.find((item) => item.id === "k2");
+    return k2?.transitions?.a?.mode === "cut" && k2?.transitions?.b?.mode === "hold";
+  }, 3000, "both transitions merged");
+  await waitFor(async () => {
+    const view = await api(baseUrl, "GET", `/api/scenes/${id}`);
+    const k2 = view.body?.scene?.keyframes?.find((item: { id: string }) => item.id === "k2");
+    return k2?.transitions?.a?.mode === "cut" && k2?.transitions?.b?.mode === "hold";
+  }, 3000, "both transitions saved");
+  app.rooms.flush(id);
+});
+
+test("草稿未通过校验时拒绝结构性修改", async (t) => {
+  const { app, baseUrl } = await setup(t);
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const port = new URL(baseUrl).port;
+  const client = new TestClient(`ws://127.0.0.1:${port}/ws/${id}?edit=${editToken}`);
+  t.after(async () => {
+    await client.close();
+  });
+  await waitFor(
+    () => (readScene(client.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 3,
+    3000,
+    "client sync",
+  );
+  client.doc.transact(() => {
+    const keyframes = client.doc.getMap<any>("scene").get("keyframes") as Y.Map<any>;
+    const k2 = keyframes.get("k2") as Y.Map<any>;
+    const stateA = (k2.get("states") as Y.Map<any>).get("a") as Y.Map<any>;
+    stateA.set("x", 9999);
+  }, "invalid-edit");
+  await waitFor(() => {
+    const scene = readScene(client.doc) as {
+      keyframes?: Array<{ id: string; states: Record<string, { x: number }> }>;
+    } | null;
+    return scene?.keyframes?.find((item) => item.id === "k2")?.states.a?.x === 9999;
+  }, 3000, "invalid edit applied locally");
+  await waitFor(() => {
+    const room = app.rooms.rooms.get(id);
+    if (!room) return false;
+    const raw = readScene(room.doc) as {
+      keyframes?: Array<{ id: string; states: Record<string, { x: number }> }>;
+    } | null;
+    return raw?.keyframes?.find((item) => item.id === "k2")?.states.a?.x === 9999;
+  }, 3000, "invalid draft reached server");
+  const rejected = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "remove-keyframe", keyframeId: "k2", expectedAtMs: 2000 } },
+    editToken,
+  );
+  assert.equal(rejected.status, 409);
+  assert.equal(rejected.body.error, "invalid_draft");
+});
+
+test("落盘失败后保留修改并自动重试成功", async (t) => {
+  const { app, baseUrl } = await setup(t, { retryDelayMs: 30, maxWaitMs: 120 });
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const port = new URL(baseUrl).port;
+  const client = new TestClient(`ws://127.0.0.1:${port}/ws/${id}?edit=${editToken}`);
+  t.after(async () => {
+    await client.close();
+  });
+  await waitFor(
+    () => (readScene(client.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 3,
+    3000,
+    "client sync",
+  );
+  const original = app.store.saveSnapshot.bind(app.store);
+  let failures = 1;
+  let attempts = 0;
+  app.store.saveSnapshot = (...args) => {
+    attempts += 1;
+    if (failures > 0) {
+      failures -= 1;
+      throw new Error("simulated disk failure");
+    }
+    return original(...args);
+  };
+  setObjectState(client.doc, "k2", "a", { x: 150, y: 170 }, { origin: "alice" });
+  await waitFor(() => attempts >= 2, 3000, "persist retried");
+  await waitFor(async () => {
+    const view = await api(baseUrl, "GET", `/api/scenes/${id}`);
+    const k2 = view.body?.scene?.keyframes?.find((item: { id: string }) => item.id === "k2");
+    return view.body?.version === 2 && k2?.states?.a?.x === 150;
+  }, 3000, "retried snapshot saved");
+  app.rooms.flush(id);
+});
+
+test("房间没有连接且已落盘后会被回收", async (t) => {
+  const { app, baseUrl } = await setup(t, { roomIdleMs: 80 });
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const port = new URL(baseUrl).port;
+  const client = new TestClient(`ws://127.0.0.1:${port}/ws/${id}?edit=${editToken}`);
+  await waitFor(
+    () => (readScene(client.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 3,
+    3000,
+    "client sync",
+  );
+  setObjectState(client.doc, "k2", "a", { x: 150, y: 170 }, { origin: "alice" });
+  await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  await client.close();
+  await waitFor(() => !app.rooms.rooms.has(id), 3000, "idle room closed");
+  const view = await api(baseUrl, "GET", `/api/scenes/${id}`);
+  assert.equal(view.body.version, 2);
+  const k2 = view.body.scene.keyframes.find((item: { id: string }) => item.id === "k2");
+  assert.equal(k2.states.a.x, 150);
+});
+
+test("两人同时拖动同一对象的 x 与 y，字段级修改都能保留", async (t) => {
+  const { app, baseUrl } = await setup(t);
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const port = new URL(baseUrl).port;
+  const url = `ws://127.0.0.1:${port}/ws/${id}?edit=${editToken}`;
+  const alice = new TestClient(url);
+  const bob = new TestClient(url);
+  t.after(async () => {
+    await alice.close();
+    await bob.close();
+  });
+  await waitFor(
+    () => (readScene(alice.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 3,
+    3000,
+    "alice sync",
+  );
+  await waitFor(
+    () => (readScene(bob.doc) as { keyframes?: unknown[] } | null)?.keyframes?.length === 3,
+    3000,
+    "bob sync",
+  );
+  setObjectState(alice.doc, "k2", "a", { x: 150 }, { origin: "alice" });
+  setObjectState(bob.doc, "k2", "a", { y: 170 }, { origin: "bob" });
+  await waitFor(() => {
+    const scene = readScene(alice.doc) as {
+      keyframes?: Array<{ id: string; states: Record<string, { x: number; y: number }> }>;
+    } | null;
+    const a = scene?.keyframes?.find((item) => item.id === "k2")?.states.a;
+    return a?.x === 150 && a?.y === 170;
+  }, 3000, "x and y merged");
+  await waitFor(async () => {
+    const view = await api(baseUrl, "GET", `/api/scenes/${id}`);
+    const a = view.body?.scene?.keyframes?.find((item: { id: string }) => item.id === "k2")?.states?.a;
+    return view.body?.version === 2 && a?.x === 150 && a?.y === 170;
+  }, 3000, "merged state saved");
+  app.rooms.flush(id);
+});
+
+test("对象与步骤的结构性操作由服务端按最新文档应用", async (t) => {
+  const { baseUrl } = await setup(t);
+  const initialScene = baseScene();
+  initialScene.steps = [{ id: "start", title: "开始", atMs: 0 }];
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: initialScene });
+  const { id, editToken } = created.body;
+  const addObject = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    {
+      op: {
+        type: "add-object",
+        keyframeId: "k1",
+        object: { id: "o_new", kind: "shape", shape: "circle", radius: 10 },
+        pose: { x: 50, y: 50 },
+      },
+    },
+    editToken,
+  );
+  assert.equal(addObject.status, 200);
+  await waitFor(async () => (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.version === 2, 3000, "object add saved");
+  let scene = (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.scene;
+  assert.equal(scene.objects.some((item: { id: string }) => item.id === "o_new"), true);
+  assert.equal(scene.keyframes.find((item: { id: string }) => item.id === "k0").states.o_new.visible, false);
+  assert.equal(scene.keyframes.find((item: { id: string }) => item.id === "k1").states.o_new.visible, true);
+
+  const addStep = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "add-step", step: { id: "s_new", title: "新步骤", atMs: 1500 } } },
+    editToken,
+  );
+  assert.equal(addStep.status, 200);
+  await waitFor(async () => (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.version === 3, 3000, "step add saved");
+  const updateStep = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "update-step", stepId: "s_new", patch: { atMs: 1800 }, expectedAtMs: 1500 } },
+    editToken,
+  );
+  assert.equal(updateStep.status, 200);
+  await waitFor(async () => (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.version === 4, 3000, "step update saved");
+  const staleUpdate = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "update-step", stepId: "s_new", patch: { atMs: 1900 }, expectedAtMs: 1500 } },
+    editToken,
+  );
+  assert.equal(staleUpdate.status, 409);
+  scene = (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.scene;
+  assert.equal(scene.steps.find((item: { id: string }) => item.id === "s_new").atMs, 1800);
+
+  const removeStep = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "remove-step", stepId: "s_new" } },
+    editToken,
+  );
+  assert.equal(removeStep.status, 200);
+  await waitFor(async () => (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.version === 5, 3000, "step remove saved");
+  const removeObject = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "remove-object", objectId: "o_new" } },
+    editToken,
+  );
+  assert.equal(removeObject.status, 200);
+  await waitFor(async () => (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.version === 6, 3000, "object remove saved");
+  scene = (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.scene;
+  assert.equal(scene.objects.some((item: { id: string }) => item.id === "o_new"), false);
+  assert.equal(scene.keyframes.every((item: { objectId?: string }) => item.objectId === undefined), true);
+  assert.equal(scene.steps.some((item: { id: string }) => item.id === "s_new"), false);
+});
+
+test("服务端删除对象会清理所有关键帧中的状态与过渡", async (t) => {
+  const { baseUrl } = await setup(t);
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+  const removed = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    { op: { type: "remove-object", objectId: "a" } },
+    editToken,
+  );
+  assert.equal(removed.status, 200);
+  await waitFor(async () => (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.version === 2, 3000, "object remove saved");
+  const scene = (await api(baseUrl, "GET", `/api/scenes/${id}`)).body.scene;
+  assert.equal(scene.objects.some((item: { id: string }) => item.id === "a"), false);
+  assert.equal(scene.keyframes.every((item: { states: Record<string, unknown>; transitions?: Record<string, unknown> }) => !("a" in item.states) && !(item.transitions && "a" in item.transitions)), true);
 });
