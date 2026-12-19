@@ -4,8 +4,27 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import * as Y from "yjs";
-import { createSceneDoc } from "@xivstrat/diagram-editor";
-import { validateScene, type Scene } from "@xivstrat/diagram-core";
+import {
+  addKeyframe,
+  addObject,
+  addStep,
+  createSceneDoc,
+  planAddKeyframe,
+  planAddObject,
+  planAddStep,
+  planKeyframeTime,
+  planRemoveKeyframe,
+  planRemoveObject,
+  planRemoveStep,
+  planUpdateStep,
+  readScene,
+  removeKeyframe,
+  removeObject,
+  removeStep,
+  updateKeyframeTime,
+  updateStep,
+} from "@xivstrat/diagram-editor";
+import { validateScene, type Scene, type SceneObject, type SceneState, type Step } from "@xivstrat/diagram-core";
 import { createSceneId, createToken, SceneStore } from "./db.ts";
 import { RoomManager, SceneNotFoundError } from "./rooms.ts";
 
@@ -82,6 +101,9 @@ export interface AppOptions {
   dataDir: string;
   webRoot?: string;
   saveDelayMs?: number;
+  maxWaitMs?: number;
+  retryDelayMs?: number;
+  roomIdleMs?: number;
 }
 
 export interface App {
@@ -95,7 +117,12 @@ export interface App {
 export function createApp(options: AppOptions): App {
   const webRoot = resolve(options.webRoot ?? DEFAULT_WEB_ROOT);
   const store = new SceneStore(options.dataDir);
-  const rooms = new RoomManager(store, { saveDelayMs: options.saveDelayMs });
+  const rooms = new RoomManager(store, {
+    saveDelayMs: options.saveDelayMs,
+    maxWaitMs: options.maxWaitMs,
+    retryDelayMs: options.retryDelayMs,
+    roomIdleMs: options.roomIdleMs,
+  });
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {
       await route(request, response);
@@ -156,6 +183,190 @@ export function createApp(options: AppOptions): App {
         editUrl: `/e/${id}#${editToken}`,
       });
       return;
+    }
+
+    const structureMatch = /^\/api\/scenes\/([A-Za-z0-9_-]+)\/structure$/.exec(pathname);
+    if (structureMatch && method === "POST") {
+      const id = structureMatch[1]!;
+      const token = bearerToken(request);
+      if (!token) throw new HttpError(401, "unauthorized", "需要编辑令牌");
+      if (!store.getRow(id)) throw new HttpError(404, "scene_not_found", "场景不存在");
+      if (!store.verifyEditToken(id, token) && !store.verifyManageToken(id, token)) {
+        throw new HttpError(403, "forbidden", "编辑令牌无效");
+      }
+      const body = (await readJson(request)) as { op?: Record<string, unknown> } | undefined;
+      const op = body && typeof body === "object" ? body.op : undefined;
+      if (!op || typeof op !== "object" || typeof op.type !== "string") {
+        throw new HttpError(400, "missing_op", "请求体需要包含 op");
+      }
+      const room = rooms.open(id);
+      const currentRaw = readScene(room.doc);
+      const currentValidation = currentRaw === null ? null : validateScene(currentRaw);
+      if (!currentValidation || !currentValidation.ok) {
+        throw new HttpError(
+          409,
+          "invalid_draft",
+          "当前草稿未通过校验，结构性修改需要先恢复为有效版本",
+          currentValidation && !currentValidation.ok ? currentValidation.issues : undefined,
+        );
+      }
+      const current = currentValidation.scene;
+      const conflict = (): HttpError =>
+        new HttpError(409, "conflict", "场景已被其他人修改，请刷新后重试");
+
+      if (op.type === "add-keyframe") {
+        const keyframe = op.keyframe as
+          | { id?: unknown; atMs?: unknown; states?: unknown; transitions?: unknown }
+          | undefined;
+        if (
+          !keyframe ||
+          typeof keyframe.id !== "string" ||
+          typeof keyframe.atMs !== "number" ||
+          typeof keyframe.states !== "object" ||
+          keyframe.states === null
+        ) {
+          throw new HttpError(400, "invalid_op", "新增关键帧的参数不完整");
+        }
+        const last = current.keyframes[current.keyframes.length - 1];
+        if (
+          !last ||
+          op.expectedLastId !== last.id ||
+          op.expectedLastAtMs !== last.atMs
+        ) {
+          throw conflict();
+        }
+        const plan = planAddKeyframe(current, {
+          id: keyframe.id,
+          atMs: keyframe.atMs,
+          states: keyframe.states as Parameters<typeof planAddKeyframe>[1]["states"],
+          transitions: keyframe.transitions as Parameters<typeof planAddKeyframe>[1]["transitions"],
+        });
+        if (!plan.ok) throw new HttpError(422, "invalid_edit", "新增关键帧后场景未通过校验", plan.issues);
+        addKeyframe(room.doc, plan.keyframe, { origin: "server-structure" });
+        sendJson(response, 200, { ok: true, keyframeId: plan.keyframe.id });
+        return;
+      }
+
+      if (op.type === "remove-keyframe") {
+        const keyframeId = op.keyframeId;
+        if (typeof keyframeId !== "string" || typeof op.expectedAtMs !== "number") {
+          throw new HttpError(400, "invalid_op", "删除关键帧的参数不完整");
+        }
+        const existing = current.keyframes.find((keyframe) => keyframe.id === keyframeId);
+        if (!existing || existing.atMs !== op.expectedAtMs) throw conflict();
+        const plan = planRemoveKeyframe(current, keyframeId);
+        if (!plan.ok) throw new HttpError(422, "invalid_edit", "删除关键帧后场景未通过校验", plan.issues);
+        if (!removeKeyframe(room.doc, keyframeId, { origin: "server-structure" })) throw conflict();
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+
+      if (op.type === "update-keyframe-time") {
+        const keyframeId = op.keyframeId;
+        const atMs = op.atMs;
+        if (
+          typeof keyframeId !== "string" ||
+          typeof atMs !== "number" ||
+          typeof op.expectedAtMs !== "number"
+        ) {
+          throw new HttpError(400, "invalid_op", "修改关键帧时间的参数不完整");
+        }
+        const existing = current.keyframes.find((keyframe) => keyframe.id === keyframeId);
+        if (!existing || existing.atMs !== op.expectedAtMs) throw conflict();
+        const plan = planKeyframeTime(current, keyframeId, atMs);
+        if (!plan.ok) throw new HttpError(422, "invalid_edit", "修改关键帧时间后场景未通过校验", plan.issues);
+        if (!updateKeyframeTime(room.doc, keyframeId, atMs, { origin: "server-structure" })) {
+          throw conflict();
+        }
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+
+      if (op.type === "add-object") {
+        const object = op.object as SceneObject | undefined;
+        const pose = op.pose as SceneState | undefined;
+        if (
+          !object ||
+          typeof object !== "object" ||
+          typeof object.id !== "string" ||
+          !pose ||
+          typeof pose !== "object" ||
+          typeof pose.x !== "number" ||
+          typeof pose.y !== "number"
+        ) {
+          throw new HttpError(400, "invalid_op", "新增对象的参数不完整");
+        }
+        if (current.objects.some((item) => item.id === object.id)) throw conflict();
+        if (op.keyframeId !== undefined) {
+          if (typeof op.keyframeId !== "string") throw new HttpError(400, "invalid_op", "keyframeId 必须是字符串");
+          if (!current.keyframes.some((item) => item.id === op.keyframeId)) throw conflict();
+        }
+        const normalizedPose: SceneState = { ...pose, visible: pose.visible ?? true };
+        const plan = planAddObject(current, object, normalizedPose, { keyframeId: op.keyframeId as string | undefined });
+        if (!plan.ok) throw new HttpError(422, "invalid_edit", "新增对象后场景未通过校验", plan.issues);
+        const savedObject = plan.scene.objects.find((item) => item.id === object.id);
+        if (!savedObject || !addObject(room.doc, savedObject, normalizedPose, {
+          origin: "server-structure",
+          keyframeId: op.keyframeId as string | undefined,
+        })) {
+          throw conflict();
+        }
+        sendJson(response, 200, { ok: true, objectId: object.id });
+        return;
+      }
+
+      if (op.type === "remove-object") {
+        if (typeof op.objectId !== "string") throw new HttpError(400, "invalid_op", "删除对象的参数不完整");
+        if (!current.objects.some((item) => item.id === op.objectId)) throw conflict();
+        const plan = planRemoveObject(current, op.objectId);
+        if (!plan.ok) throw new HttpError(422, "invalid_edit", "删除对象后场景未通过校验", plan.issues);
+        if (!removeObject(room.doc, op.objectId, { origin: "server-structure" })) throw conflict();
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+
+      if (op.type === "add-step") {
+        const step = op.step as Step | undefined;
+        if (!step || typeof step !== "object" || typeof step.id !== "string" || typeof step.title !== "string" || typeof step.atMs !== "number") {
+          throw new HttpError(400, "invalid_op", "新增步骤的参数不完整");
+        }
+        if (current.steps?.some((item) => item.id === step.id)) throw conflict();
+        const plan = planAddStep(current, step);
+        if (!plan.ok) throw new HttpError(422, "invalid_edit", "新增步骤后场景未通过校验", plan.issues);
+        const savedStep = plan.scene.steps?.find((item) => item.id === step.id);
+        if (!savedStep || !addStep(room.doc, savedStep, { origin: "server-structure" })) throw conflict();
+        sendJson(response, 200, { ok: true, stepId: step.id });
+        return;
+      }
+
+      if (op.type === "update-step") {
+        const patch = op.patch as Partial<Omit<Step, "id">> | undefined;
+        if (typeof op.stepId !== "string" || !patch || typeof patch !== "object") {
+          throw new HttpError(400, "invalid_op", "修改步骤的参数不完整");
+        }
+        const existingStep = current.steps?.find((item) => item.id === op.stepId);
+        if (!existingStep) throw conflict();
+        if (patch.atMs !== undefined && typeof op.expectedAtMs === "number" && existingStep.atMs !== op.expectedAtMs) {
+          throw conflict();
+        }
+        const plan = planUpdateStep(current, op.stepId, patch);
+        if (!plan.ok) throw new HttpError(422, "invalid_edit", "修改步骤后场景未通过校验", plan.issues);
+        if (!updateStep(room.doc, op.stepId, patch, { origin: "server-structure" })) throw conflict();
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+
+      if (op.type === "remove-step") {
+        if (typeof op.stepId !== "string") throw new HttpError(400, "invalid_op", "删除步骤的参数不完整");
+        if (!current.steps?.some((item) => item.id === op.stepId)) throw conflict();
+        const plan = planRemoveStep(current, op.stepId);
+        if (!plan.ok) throw new HttpError(422, "invalid_edit", "删除步骤后场景未通过校验", plan.issues);
+        if (!removeStep(room.doc, op.stepId, { origin: "server-structure" })) throw conflict();
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+
+      throw new HttpError(400, "invalid_op", "不支持的结构性修改");
     }
 
     const sceneMatch = /^\/api\/scenes\/([A-Za-z0-9_-]+)$/.exec(pathname);

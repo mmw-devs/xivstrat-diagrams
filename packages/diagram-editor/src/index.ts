@@ -2,6 +2,7 @@ import * as Y from "yjs";
 
 export {
   createSceneDoc,
+  ensureSceneShape,
   readScene,
   replaceScene,
   sceneArena,
@@ -30,6 +31,19 @@ export {
   type AddObjectOptions,
   type CommandOptions,
 } from "./commands.ts";
+export {
+  planAddKeyframe,
+  planAddObject,
+  planAddStep,
+  planKeyframeTime,
+  planRemoveKeyframe,
+  planRemoveObject,
+  planRemoveStep,
+  planUpdateStep,
+  type AddKeyframePlan,
+  type AddKeyframePlanOptions,
+  type ScenePlan,
+} from "./editing.ts";
 
 /**
  * 只记录本编辑者来源的修改，所以撤销/重做不会动到别人刚提交的内容。

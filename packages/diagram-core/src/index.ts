@@ -33,6 +33,7 @@ export {
 export {
   findActiveStepIndex,
   getSceneDuration,
+  resolveKeyframePoses,
   sampleScene,
   type Pose,
   type SampledFrame,

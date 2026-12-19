@@ -175,6 +175,40 @@ export class SceneStore {
   }
 
   /**
+   * 原子写入一次落盘：yjs 状态与当前场景（及其新版本）在同一个事务里更新。
+   * scene 为 null 表示当前草稿未通过校验，只更新 yjs 状态，不产生新版本。
+   */
+  saveSnapshot(
+    id: string,
+    yjsState: Uint8Array,
+    scene: Scene | null,
+  ): { found: boolean; version: number | null } {
+    let found = false;
+    let version: number | null = null;
+    this.transaction(() => {
+      const row = this.db
+        .prepare(`SELECT id, title, current_version, current_scene FROM scenes WHERE id = ?`)
+        .get(id) as { id: string; title: string; current_version: number; current_scene: string } | undefined;
+      if (!row) return;
+      found = true;
+      const now = new Date().toISOString();
+      this.db.prepare(`UPDATE scenes SET yjs_state = ?, updated_at = ? WHERE id = ?`).run(yjsState, now, id);
+      if (!scene) return;
+      const sceneJson = JSON.stringify(scene);
+      const title = scene.title ?? "";
+      if (sceneJson === row.current_scene && title === row.title) return;
+      version = row.current_version + 1;
+      this.db
+        .prepare(`INSERT INTO scene_versions (scene_id, version, scene_json, created_at) VALUES (?, ?, ?, ?)`)
+        .run(id, version, sceneJson, now);
+      this.db
+        .prepare(`UPDATE scenes SET title = ?, current_version = ?, current_scene = ? WHERE id = ?`)
+        .run(title, version, sceneJson, id);
+    });
+    return { found, version };
+  }
+
+  /**
    * 只有内容变化时才产生新版本；返回新版本号，没有变化时返回 null。
    * 正式版本一旦写入就不再修改。
    */

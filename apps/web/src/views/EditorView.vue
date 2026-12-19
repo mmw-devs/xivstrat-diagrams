@@ -1,27 +1,30 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { Scene, SceneObject, SceneState, Tone, Transition } from "@xivstrat/diagram-core";
 import { SCENE_VERSION, TONES, getSceneDuration, renderSceneSvg, sampleScene, validateScene } from "@xivstrat/diagram-core";
 import type { Issue } from "@xivstrat/diagram-core";
 import {
-  addKeyframe,
-  addObject,
-  addStep,
   createUndoManager,
   newId,
+  planAddKeyframe,
+  planAddObject,
+  planAddStep,
+  planKeyframeTime,
+  planRemoveKeyframe,
+  planRemoveObject,
+  planUpdateStep,
+  planRemoveStep,
   readScene,
-  removeKeyframe,
-  removeObject,
-  removeStep,
+  replaceScene,
   setObjectState,
   setSceneTitle,
   setTransition,
-  updateKeyframeTime,
   updateObject,
   updateStep,
 } from "@xivstrat/diagram-editor";
+import type { Step } from "@xivstrat/diagram-core";
 import type { UndoManager } from "yjs";
-import { ApiError, verifyEditToken } from "../api";
+import { ApiError, applyStructure, getScene, verifyEditToken } from "../api";
 import { navigate, parseHashToken } from "../navigation";
 import {
   connectRoom,
@@ -47,7 +50,8 @@ const loadingStage = ref("正在验证编辑链接…");
 const ready = ref(false);
 const connection = ref<"connecting" | "connected">("connecting");
 const synced = ref(false);
-const scene = ref<Scene | null>(null);
+// 场景对象来自校验后的普通 JS 对象；用浅层 ref 避免 Vue 深度代理干扰 Yjs 与撤销记录。
+const scene = shallowRef<Scene | null>(null);
 const issues = ref<Issue[]>([]);
 const uiError = ref("");
 const editToken = ref("");
@@ -60,6 +64,11 @@ const selectedObjectId = ref("");
 const canUndo = ref(false);
 const canRedo = ref(false);
 const dragging = ref(false);
+const structureBusy = ref(false);
+const validatedVersion = ref<number | null>(null);
+const savedAt = ref("");
+const draftRaw = ref<unknown>(null);
+const pendingSelectKeyframeId = ref("");
 
 const newKind = ref<NewKind>("player");
 const newLabel = ref("");
@@ -70,6 +79,7 @@ let room: RoomConnection | null = null;
 let undoManager: UndoManager | null = null;
 let origin: object = { id: "local" };
 let copyTimer = 0;
+let metaTimer = 0;
 let dragMoved = false;
 let dragStart = { x: 0, y: 0 };
 
@@ -159,6 +169,13 @@ const canDrag = computed(() => !!activePose.value?.visible && !!selectedKeyframe
 
 watch(scene, (next) => {
   if (!next) return;
+  if (
+    pendingSelectKeyframeId.value &&
+    next.keyframes.some((keyframe) => keyframe.id === pendingSelectKeyframeId.value)
+  ) {
+    selectedKeyframeId.value = pendingSelectKeyframeId.value;
+    pendingSelectKeyframeId.value = "";
+  }
   if (!next.keyframes.some((keyframe) => keyframe.id === selectedKeyframeId.value)) {
     selectedKeyframeId.value = sortedKeyframes.value[0]?.id ?? "";
   }
@@ -171,13 +188,59 @@ function applyDoc(): void {
   if (!room) return;
   const raw = readScene(room.doc);
   if (!raw) return;
+  draftRaw.value = raw;
   const validation = validateScene(raw);
   if (validation.ok) {
     scene.value = validation.scene;
     issues.value = [];
   } else {
+    // 保留上一份有效场景用于继续显示和恢复，同时展示当前草稿的校验问题。
     issues.value = validation.issues;
   }
+}
+
+function formatClock(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+async function refreshMeta(): Promise<void> {
+  try {
+    const view = await getScene(props.id);
+    validatedVersion.value = view.version;
+    savedAt.value = view.updatedAt;
+  } catch {
+    // 元数据查询失败不打断编辑，实时通道仍可继续工作。
+  }
+}
+
+function showStructureError(err: unknown, fallback: string): void {
+  if (err instanceof ApiError) {
+    const detail = Array.isArray(err.issues) && err.issues.length
+      ? `：${(err.issues[0] as { message?: string }).message ?? ""}`
+      : "";
+    uiError.value = err.message + detail;
+  } else {
+    uiError.value = fallback;
+  }
+}
+
+function downloadDraft(): void {
+  if (draftRaw.value === null || draftRaw.value === undefined) return;
+  const blob = new Blob([JSON.stringify(draftRaw.value, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${props.id}-draft-${Date.now()}.json`;
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+function recoverToValid(): void {
+  if (!room || !scene.value) return;
+  replaceScene(room.doc, structuredClone(scene.value));
+  uiError.value = "已用最近一次通过的场景覆盖当前草稿";
 }
 
 function requireDoc(): { doc: NonNullable<RoomConnection>["doc"]; keyframeId: string } | null {
@@ -283,10 +346,9 @@ function selectKeyframe(id: string): void {
   selectedKeyframeId.value = id;
 }
 
-function addNewKeyframe(): void {
+async function addNewKeyframe(): Promise<void> {
   const current = scene.value;
-  const data = requireDoc();
-  if (!current || !data) return;
+  if (!current || structureBusy.value) return;
   if (current.keyframes.length >= 500) {
     uiError.value = "关键帧数量已经达到上限 500";
     return;
@@ -294,83 +356,94 @@ function addNewKeyframe(): void {
   const sorted = sortedKeyframes.value;
   const last = sorted[sorted.length - 1];
   if (!last) return;
-  const atMs = Math.round(last.atMs) + 1000;
-  const lastFrame = sampleScene(current, last.atMs);
-  const states: Record<string, SceneState> = {};
-  const transitions: Record<string, Transition> = {};
-  for (const object of current.objects) {
-    const pose = lastFrame.poses[object.id];
-    if (!pose) continue;
-    states[object.id] = {
-      x: round1(pose.x),
-      y: round1(pose.y),
-      rotation: round1(pose.rotation),
-      visible: pose.visible,
-    };
-    transitions[object.id] = { mode: "linear" };
+  const plan = planAddKeyframe(current, { id: newId("k") });
+  if (!plan.ok) {
+    uiError.value = `不能新增关键帧：${plan.issues[0]?.message ?? "场景未通过校验"}`;
+    return;
   }
-  const id = newId("k");
-  const ok = addKeyframe(data.doc, { id, atMs, states, transitions }, { origin });
-  if (ok) {
+  structureBusy.value = true;
+  try {
+    await applyStructure(props.id, editToken.value, {
+      type: "add-keyframe",
+      keyframe: plan.keyframe,
+      expectedLastId: last.id,
+      expectedLastAtMs: last.atMs,
+    });
+    pendingSelectKeyframeId.value = plan.keyframe.id;
     uiError.value = "";
-    selectedKeyframeId.value = id;
+  } catch (err) {
+    showStructureError(err, "新增关键帧失败，请稍后重试");
+  } finally {
+    structureBusy.value = false;
   }
 }
 
-function removeCurrentKeyframe(): void {
+async function removeCurrentKeyframe(): Promise<void> {
   const current = scene.value;
-  const data = requireDoc();
   const k = selectedKeyframe.value;
-  if (!current || !data || !k || isFirstKeyframe.value) return;
+  if (!current || !k || isFirstKeyframe.value || structureBusy.value) return;
   if (current.keyframes.length <= 1) return;
   const sorted = sortedKeyframes.value;
   const index = sorted.findIndex((item) => item.id === k.id);
   if (index <= 0) return;
-  const candidate = structuredClone(current);
-  candidate.keyframes = candidate.keyframes.filter((item) => item.id !== k.id);
-  const validation = validateScene(candidate);
-  if (!validation.ok) {
-    uiError.value = `不能删除这个关键帧：${validation.issues[0]?.message ?? "会影响步骤时间"}`;
+  const plan = planRemoveKeyframe(current, k.id);
+  if (!plan.ok) {
+    uiError.value = `不能删除这个关键帧：${plan.issues[0]?.message ?? "会影响步骤时间"}`;
     return;
   }
-  const previous = sorted[index - 1]!;
-  const ok = removeKeyframe(data.doc, k.id, { origin });
-  if (ok) {
+  structureBusy.value = true;
+  try {
+    await applyStructure(props.id, editToken.value, {
+      type: "remove-keyframe",
+      keyframeId: k.id,
+      expectedAtMs: k.atMs,
+    });
+    selectedKeyframeId.value = sorted[index - 1]!.id;
     uiError.value = "";
-    selectedKeyframeId.value = previous.id;
+  } catch (err) {
+    showStructureError(err, "删除关键帧失败，请稍后重试");
+  } finally {
+    structureBusy.value = false;
   }
 }
 
-function onKeyframeTimeChange(event: Event): void {
+async function onKeyframeTimeChange(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const current = scene.value;
-  const data = requireDoc();
   const k = selectedKeyframe.value;
-  if (!current || !data || !k) return;
-  const value = Number(input.value);
+  if (!current || !k) return;
   if (isFirstKeyframe.value) {
     input.value = "0";
     return;
   }
+  const value = Number(input.value);
   if (!Number.isFinite(value) || value < 0) {
     input.value = String(k.atMs);
     return;
   }
   const atMs = Math.round(value);
-  const candidate = structuredClone(current);
-  const target = candidate.keyframes.find((item) => item.id === k.id);
-  if (!target) return;
-  target.atMs = atMs;
-  candidate.keyframes.sort((a, b) => a.atMs - b.atMs);
-  const validation = validateScene(candidate);
-  if (!validation.ok) {
+  const plan = planKeyframeTime(current, k.id, atMs);
+  if (!plan.ok) {
     input.value = String(k.atMs);
-    uiError.value = `这个时间不可用：${validation.issues[0]?.message ?? "会破坏关键帧、步骤或过渡的顺序"}`;
+    uiError.value = `这个时间不可用：${plan.issues[0]?.message ?? "会破坏关键帧、步骤或过渡的顺序"}`;
     return;
   }
-  input.value = String(atMs);
-  const ok = updateKeyframeTime(data.doc, k.id, atMs, { origin });
-  if (ok) uiError.value = "";
+  structureBusy.value = true;
+  try {
+    await applyStructure(props.id, editToken.value, {
+      type: "update-keyframe-time",
+      keyframeId: k.id,
+      atMs,
+      expectedAtMs: k.atMs,
+    });
+    input.value = String(atMs);
+    uiError.value = "";
+  } catch (err) {
+    input.value = String(k.atMs);
+    showStructureError(err, "修改关键帧时间失败，请稍后重试");
+  } finally {
+    structureBusy.value = false;
+  }
 }
 
 // ---------- 对象 ----------
@@ -379,11 +452,10 @@ function selectObject(id: string): void {
   uiError.value = "";
 }
 
-function addObjectFromForm(): void {
+async function addObjectFromForm(): Promise<void> {
   const current = scene.value;
-  const data = requireDoc();
   const keyframe = selectedKeyframe.value;
-  if (!current || !data || !keyframe) return;
+  if (!current || !keyframe || structureBusy.value) return;
   if (current.objects.length >= 200) {
     uiError.value = "对象数量已经达到上限 200";
     return;
@@ -425,22 +497,49 @@ function addObjectFromForm(): void {
     x: round1(current.arena.width / 2),
     y: round1(current.arena.height / 2),
   };
-  const ok = addObject(data.doc, object, pose, { origin, keyframeId: keyframe.id });
-  if (ok) {
+  const plan = planAddObject(current, object, pose, { keyframeId: keyframe.id });
+  if (!plan.ok) {
+    uiError.value = `不能新增对象：${plan.issues[0]?.message ?? "场景未通过校验"}`;
+    return;
+  }
+  structureBusy.value = true;
+  try {
+    await applyStructure(props.id, editToken.value, {
+      type: "add-object",
+      object,
+      pose,
+      keyframeId: keyframe.id,
+    });
     uiError.value = "";
     selectedObjectId.value = id;
     newLabel.value = "";
-  } else {
-    uiError.value = "添加对象失败";
+  } catch (err) {
+    showStructureError(err, "添加对象失败，请稍后重试");
+  } finally {
+    structureBusy.value = false;
   }
 }
 
-function removeSelectedObject(): void {
-  const data = requireDoc();
+async function removeSelectedObject(): Promise<void> {
+  const current = scene.value;
   const object = selectedObject.value;
-  if (!data || !object) return;
-  if (!removeObject(data.doc, object.id, { origin })) {
-    uiError.value = "至少需要保留一个对象";
+  if (!current || !object || structureBusy.value) return;
+  const plan = planRemoveObject(current, object.id);
+  if (!plan.ok) {
+    uiError.value = plan.issues[0]?.message ?? "不能删除这个对象";
+    return;
+  }
+  structureBusy.value = true;
+  try {
+    await applyStructure(props.id, editToken.value, {
+      type: "remove-object",
+      objectId: object.id,
+    });
+    uiError.value = "";
+  } catch (err) {
+    showStructureError(err, "删除对象失败，请稍后重试");
+  } finally {
+    structureBusy.value = false;
   }
 }
 
@@ -675,11 +774,10 @@ function onCanvasPointerUp(event: PointerEvent): void {
 }
 
 // ---------- 步骤 ----------
-function addNewStep(): void {
+async function addNewStep(): Promise<void> {
   const current = scene.value;
-  const data = requireDoc();
   const k = selectedKeyframe.value;
-  if (!current || !data || !k) return;
+  if (!current || !k || structureBusy.value) return;
   if (steps.value.length >= 500) {
     uiError.value = "步骤数量已经达到上限 500";
     return;
@@ -687,12 +785,25 @@ function addNewStep(): void {
   const duration = getSceneDuration(current);
   const last = steps.value[steps.value.length - 1];
   const atMs = Math.min(duration, Math.max(last?.atMs ?? 0, k.atMs));
-  const ok = addStep(
-    data.doc,
-    { id: newId("s"), title: `步骤 ${steps.value.length + 1}`, atMs: Math.round(atMs) },
-    { origin },
-  );
-  if (ok) uiError.value = "";
+  const step: Step = {
+    id: newId("s"),
+    title: `步骤 ${steps.value.length + 1}`,
+    atMs: Math.round(atMs),
+  };
+  const plan = planAddStep(current, step);
+  if (!plan.ok) {
+    uiError.value = `不能新增步骤：${plan.issues[0]?.message ?? "场景未通过校验"}`;
+    return;
+  }
+  structureBusy.value = true;
+  try {
+    await applyStructure(props.id, editToken.value, { type: "add-step", step });
+    uiError.value = "";
+  } catch (err) {
+    showStructureError(err, "新增步骤失败，请稍后重试");
+  } finally {
+    structureBusy.value = false;
+  }
 }
 
 function onStepTitleChange(event: Event, stepId: string, oldTitle: string): void {
@@ -716,11 +827,10 @@ function onStepDescriptionChange(event: Event, stepId: string): void {
   if (data) updateStep(data.doc, stepId, { description: value.length > 0 ? value : undefined }, { origin });
 }
 
-function onStepTimeChange(event: Event, stepId: string, index: number, oldAtMs: number): void {
+async function onStepTimeChange(event: Event, stepId: string, index: number, oldAtMs: number): Promise<void> {
   const input = event.target as HTMLInputElement;
   const current = scene.value;
-  const data = requireDoc();
-  if (!current || !data) return;
+  if (!current || structureBusy.value) return;
   const value = Number(input.value);
   if (!Number.isFinite(value)) {
     input.value = String(oldAtMs);
@@ -730,12 +840,46 @@ function onStepTimeChange(event: Event, stepId: string, index: number, oldAtMs: 
   const upper = index < steps.value.length - 1 ? steps.value[index + 1]!.atMs : getSceneDuration(current);
   const atMs = Math.round(clamp(value, lower, upper));
   input.value = String(atMs);
-  updateStep(data.doc, stepId, { atMs }, { origin });
+  const plan = planUpdateStep(current, stepId, { atMs });
+  if (!plan.ok) {
+    input.value = String(oldAtMs);
+    uiError.value = `这个时间不可用：${plan.issues[0]?.message ?? "步骤顺序不正确"}`;
+    return;
+  }
+  structureBusy.value = true;
+  try {
+    await applyStructure(props.id, editToken.value, {
+      type: "update-step",
+      stepId,
+      patch: { atMs },
+      expectedAtMs: oldAtMs,
+    });
+    uiError.value = "";
+  } catch (err) {
+    input.value = String(oldAtMs);
+    showStructureError(err, "修改步骤时间失败，请稍后重试");
+  } finally {
+    structureBusy.value = false;
+  }
 }
 
-function removeStepById(stepId: string): void {
-  const data = requireDoc();
-  if (data) removeStep(data.doc, stepId, { origin });
+async function removeStepById(stepId: string): Promise<void> {
+  const current = scene.value;
+  if (!current || structureBusy.value) return;
+  const plan = planRemoveStep(current, stepId);
+  if (!plan.ok) {
+    uiError.value = plan.issues[0]?.message ?? "不能删除这个步骤";
+    return;
+  }
+  structureBusy.value = true;
+  try {
+    await applyStructure(props.id, editToken.value, { type: "remove-step", stepId });
+    uiError.value = "";
+  } catch (err) {
+    showStructureError(err, "删除步骤失败，请稍后重试");
+  } finally {
+    structureBusy.value = false;
+  }
 }
 
 // ---------- 生命周期 ----------
@@ -778,6 +922,18 @@ onMounted(async () => {
     return;
   }
 
+  loadingStage.value = "正在读取最近通过校验的场景…";
+  try {
+    const view = await getScene(props.id);
+    const valid = validateScene(view.scene);
+    if (valid.ok) scene.value = valid.scene;
+    validatedVersion.value = view.version;
+    savedAt.value = view.updatedAt;
+  } catch (err) {
+    fatalError.value = err instanceof ApiError ? err.message : "读取场景失败";
+    return;
+  }
+
   loadingStage.value = "正在连接实时房间…";
   room = connectRoom(props.id, editToken.value);
   origin = { id: `local-${Math.random().toString(36).slice(2)}` };
@@ -803,7 +959,8 @@ onMounted(async () => {
     synced.value = isSynced;
     if (isSynced) {
       applyDoc();
-      if (scene.value) ready.value = true;
+      ready.value = true;
+      void refreshMeta();
     }
   });
   room.doc.on("update", applyDoc);
@@ -811,12 +968,16 @@ onMounted(async () => {
   if (room.provider.synced) {
     synced.value = true;
     applyDoc();
-    if (scene.value) ready.value = true;
+    ready.value = true;
   }
+  metaTimer = window.setInterval(() => {
+    if (synced.value) void refreshMeta();
+  }, 5000);
 });
 
 onBeforeUnmount(() => {
   window.clearTimeout(copyTimer);
+  window.clearInterval(metaTimer);
   window.removeEventListener("keydown", onKeydown);
   if (room) {
     room.provider.awareness.off("change", refreshMembers);
@@ -852,8 +1013,10 @@ onBeforeUnmount(() => {
             @change="onTitleChange"
           />
           <span class="tag" :class="{ ok: synced, warn: !synced }">
-            {{ synced ? "实时协作已同步" : connection === "connected" ? "正在同步…" : "正在重新连接…" }}
+            {{ synced ? "已连接实时房间" : connection === "connected" ? "正在同步…" : "正在重新连接…" }}
           </span>
+          <span class="tag">最近落盘 {{ savedAt ? formatClock(savedAt) : "—" }}</span>
+          <span class="tag ok">已校验版本 v{{ validatedVersion ?? "—" }}</span>
           <span class="spacer"></span>
           <button class="btn small" type="button" :disabled="!canUndo" title="Ctrl/⌘ + Z" @click="doUndo">撤销</button>
           <button class="btn small" type="button" :disabled="!canRedo" title="Ctrl/⌘ + Shift + Z" @click="doRedo">重做</button>
@@ -911,10 +1074,14 @@ onBeforeUnmount(() => {
 
       <p v-if="uiError" class="alert" style="margin-bottom: 10px;">{{ uiError }}</p>
       <div v-if="issues.length" class="alert" style="margin-bottom: 10px;">
-        当前协作内容暂时未通过校验，界面保持在上一份有效场景；请撤销最近的修改或修正参数：
+        当前协作草稿未通过校验，界面保持在上一份有效场景。可以先下载草稿，再恢复为已校验版本（恢复会覆盖当前草稿）：
         <ul>
           <li v-for="(issue, index) in issues.slice(0, 5)" :key="index">{{ issue.message }}</li>
         </ul>
+        <div class="row" style="margin-top: 8px; gap: 8px;">
+          <button class="btn small" type="button" @click="downloadDraft">下载当前草稿</button>
+          <button class="btn small primary" type="button" @click="recoverToValid">恢复为已校验版本</button>
+        </div>
       </div>
 
       <div class="editor-grid">
@@ -1139,8 +1306,8 @@ onBeforeUnmount(() => {
             <div class="panel-head">
               <h2>关键帧（{{ sortedKeyframes.length }}）</h2>
               <div class="row" style="gap: 6px;">
-                <button class="btn small" type="button" @click="addNewKeyframe">+ 关键帧</button>
-                <button class="btn small danger" type="button" :disabled="isFirstKeyframe || sortedKeyframes.length <= 1" @click="removeCurrentKeyframe">删除</button>
+                <button class="btn small" type="button" :disabled="structureBusy" @click="addNewKeyframe">+ 关键帧</button>
+                <button class="btn small danger" type="button" :disabled="structureBusy || isFirstKeyframe || sortedKeyframes.length <= 1" @click="removeCurrentKeyframe">删除</button>
               </div>
             </div>
             <div class="keyframe-list">
@@ -1163,7 +1330,7 @@ onBeforeUnmount(() => {
                 type="number"
                 min="0"
                 step="100"
-                :disabled="isFirstKeyframe"
+                :disabled="structureBusy || isFirstKeyframe"
                 :value="selectedKeyframe.atMs"
                 @change="onKeyframeTimeChange"
               />

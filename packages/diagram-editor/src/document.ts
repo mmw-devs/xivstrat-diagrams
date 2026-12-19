@@ -83,13 +83,12 @@ function buildKeyframeMap(keyframe: Keyframe): YMap {
     states.set(objectId, buildStateMap(state as unknown as Record<string, unknown>));
   }
   map.set("states", states);
-  if (keyframe.transitions) {
-    const transitions = new Y.Map<any>();
-    for (const [objectId, transition] of Object.entries(keyframe.transitions)) {
-      transitions.set(objectId, buildTransitionMap(transition as unknown as Record<string, unknown>));
-    }
-    map.set("transitions", transitions);
+  const transitions = new Y.Map<any>();
+  for (const [objectId, transition] of Object.entries(keyframe.transitions ?? {})) {
+    transitions.set(objectId, buildTransitionMap(transition as unknown as Record<string, unknown>));
   }
+  // 每个关键帧一开始就带过渡表，避免两人首次给不同对象设过渡时各自新建父表而合并丢失。
+  map.set("transitions", transitions);
   return map;
 }
 
@@ -145,6 +144,23 @@ export function replaceScene(doc: Y.Doc, scene: Scene): void {
 export function createSceneDoc(scene: Scene, doc = new Y.Doc()): Y.Doc {
   replaceScene(doc, scene);
   return doc;
+}
+
+/** 补齐旧文档里缺失的过渡表；返回文档是否发生变化。 */
+export function ensureSceneShape(doc: Y.Doc): boolean {
+  const t = sceneTypes(doc);
+  if (!t) return false;
+  let changed = false;
+  doc.transact(() => {
+    t.keyframes.forEach((keyframeMap) => {
+      if (!(keyframeMap instanceof Y.Map)) return;
+      if (!(keyframeMap.get("transitions") instanceof Y.Map)) {
+        keyframeMap.set("transitions", new Y.Map<any>());
+        changed = true;
+      }
+    });
+  }, "shape-migration");
+  return changed;
 }
 
 function clean(value: unknown): unknown {

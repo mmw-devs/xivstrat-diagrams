@@ -6,7 +6,12 @@ const host = process.env.HOST ?? "0.0.0.0";
 const dataDir = resolve(process.env.DATA_DIR ?? "data");
 const webRoot = process.env.WEB_ROOT ? resolve(process.env.WEB_ROOT) : undefined;
 
-const app = createApp({ dataDir, webRoot, saveDelayMs: Number(process.env.SAVE_DELAY_MS ?? "1500") });
+const app = createApp({
+  dataDir,
+  webRoot,
+  saveDelayMs: Number(process.env.SAVE_DELAY_MS ?? "1500"),
+  roomIdleMs: Number(process.env.ROOM_IDLE_MS ?? "30000"),
+});
 
 app
   .listen(port, host)
