@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiIcon from "./UiIcon.vue";
 import { ref } from "vue";
 
 const props = withDefaults(defineProps<{ title: string; defaultOpen?: boolean }>(), {
@@ -17,7 +18,7 @@ const open = ref(props.defaultOpen);
         :aria-expanded="open"
         @click="open = !open"
       >
-        <span class="panel-chevron" aria-hidden="true">{{ open ? "▾" : "▸" }}</span>
+        <UiIcon name="down" :size="14" :class="{ closed: !open }" />
         <h2>{{ title }}</h2>
       </button>
       <div v-if="$slots.actions" class="panel-box-actions"><slot name="actions" /></div>
@@ -32,8 +33,8 @@ const open = ref(props.defaultOpen);
 .panel-title-btn { display: inline-flex; align-items: center; gap: 4px; border: none; background: transparent; padding: 0; cursor: pointer; color: inherit; border-radius: 4px; }
 .panel-title-btn:hover { color: var(--accent-strong); }
 .panel-title-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.panel-title-btn h2 { margin: 0; font-size: 15px; }
-.panel-chevron { color: var(--muted); font-size: 12px; width: 12px; flex-shrink: 0; }
+.panel-title-btn h2 { margin: 0; font-size: 14px; }
+.closed { transform: rotate(-90deg); }
 .panel-box-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .panel-box-body { min-width: 0; }
 </style>

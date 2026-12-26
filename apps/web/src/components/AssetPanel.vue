@@ -1,62 +1,45 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
 import { ACTOR_ROLE_OPTIONS, resolveActorIconUrls } from "../assets";
 import { ASSET_MIME, type AssetDragPayload } from "../assetDrag";
 import { useEditorContext } from "../composables/editorContext";
 import PanelBox from "./PanelBox.vue";
 
-const editor = useEditorContext();
-const { addObjectAt, structureBusy } = editor;
+const emit = defineEmits<{ added: [] }>();
+const { addObjectAt, structureBusy } = useEditorContext();
+
+async function insert(kind: string) {
+  if (await addObjectAt(kind)) emit("added");
+}
 
 type Glyph = "circle" | "ring" | "sector" | "line" | "text" | "waymark" | "marker";
 
 interface AssetItem {
   key: string;
   label: string;
-  iconUrl?: string;
   glyph?: Glyph;
-  tone?: string;
 }
 
-interface AssetCategory {
-  id: string;
-  title: string;
-  items: AssetItem[];
-}
+const roleOrder = ["all", "any", "tank", "healer", "dps", "melee", "ranged", "magic", "ranged-magic"];
+const roles: AssetItem[] = ACTOR_ROLE_OPTIONS
+  .filter((item) => !["waymark", "marker"].includes(item.value))
+  .map((item) => ({ key: item.value, label: item.label }))
+  .sort((a, b) => roleOrder.indexOf(a.key) - roleOrder.indexOf(b.key));
 
-const roleItems: AssetItem[] = ACTOR_ROLE_OPTIONS.filter(
-  (option) => option.value !== "waymark" && option.value !== "marker",
-).map((option) => ({
-  key: option.value,
-  label: option.label,
-  iconUrl: resolveActorIconUrls(option.value)?.[0],
-}));
-
-const markItems: AssetItem[] = [
-  { key: "waymark", label: "标点", glyph: "waymark" },
-  { key: "marker", label: "标记", glyph: "marker" },
+const categories: { title: string; items: AssetItem[] }[] = [
+  { title: "角色", items: roles.filter((item) => !["boss", "enemy-level1"].includes(item.key)) },
+  { title: "敌人与标记", items: [
+    ...roles.filter((item) => ["boss", "enemy-level1"].includes(item.key)),
+    { key: "waymark", label: "标点", glyph: "waymark" },
+    { key: "marker", label: "标记", glyph: "marker" },
+  ] },
+  { title: "范围与文字", items: [
+    { key: "circle", label: "圆形", glyph: "circle" },
+    { key: "ring", label: "环形", glyph: "ring" },
+    { key: "sector", label: "扇形", glyph: "sector" },
+    { key: "line", label: "箭头", glyph: "line" },
+    { key: "label", label: "文字", glyph: "text" },
+  ] },
 ];
-
-const shapeItems: AssetItem[] = [
-  { key: "circle", label: "圆形", glyph: "circle" },
-  { key: "ring", label: "环形", glyph: "ring" },
-  { key: "sector", label: "扇形", glyph: "sector" },
-  { key: "line", label: "线段（带箭头）", glyph: "line" },
-];
-
-const textItems: AssetItem[] = [{ key: "label", label: "文字", glyph: "text" }];
-
-const categories = computed<AssetCategory[]>(() => [
-  { id: "role", title: "角色", items: roleItems },
-  { id: "mark", title: "标点", items: markItems },
-  { id: "shape", title: "图元", items: shapeItems },
-  { id: "text", title: "文字", items: textItems },
-]);
-
-const activeCategory = ref("role");
-const currentItems = computed(
-  () => categories.value.find((category) => category.id === activeCategory.value)?.items ?? [],
-);
 
 function onDragStart(item: AssetItem, event: DragEvent): void {
   if (structureBusy.value) {
@@ -75,78 +58,76 @@ function onDragStart(item: AssetItem, event: DragEvent): void {
     <template #actions>
       <span class="muted asset-hint">拖到画布，或点击放到中间</span>
     </template>
-    <div class="asset-tabs" role="tablist" aria-label="素材分类">
-      <button
-        v-for="category in categories"
-        :key="category.id"
-        type="button"
-        role="tab"
-        class="asset-tab"
-        :class="{ active: activeCategory === category.id }"
-        :aria-selected="activeCategory === category.id"
-        @click="activeCategory = category.id"
-      >{{ category.title }}</button>
-    </div>
-    <div class="asset-grid">
-      <button
-        v-for="item in currentItems"
-        :key="item.key"
-        type="button"
-        class="asset-item"
-        :class="{ 'has-icon': !!item.iconUrl }"
-        :title="`${item.label}：拖到画布，或点击添加到画布中间`"
-        draggable="true"
-        :disabled="structureBusy"
-        @dragstart="onDragStart(item, $event)"
-        @click="addObjectAt(item.key)"
-      >
-        <img
-          v-if="item.iconUrl"
-          class="asset-icon"
-          :src="item.iconUrl"
-          :alt="item.label"
-          loading="lazy"
-          draggable="false"
-        />
-        <svg v-else-if="item.glyph === 'circle'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
-          <circle cx="20" cy="20" r="12" fill="#dbeafe" stroke="#2563eb" stroke-width="2" />
-        </svg>
-        <svg v-else-if="item.glyph === 'ring'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
-          <circle cx="20" cy="20" r="14" fill="none" stroke="#2563eb" stroke-width="4" />
-        </svg>
-        <svg v-else-if="item.glyph === 'sector'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
-          <path d="M20 20 L20 4 A16 16 0 0 1 36 20 Z" fill="#fde68a" stroke="#d97706" stroke-width="2" />
-        </svg>
-        <svg v-else-if="item.glyph === 'line'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
-          <path d="M6 32 L32 8" stroke="#2563eb" stroke-width="3" stroke-linecap="round" />
-          <path d="M24 8 L32 8 L32 16" fill="none" stroke="#2563eb" stroke-width="3" />
-        </svg>
-        <svg v-else-if="item.glyph === 'waymark'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
-          <circle cx="20" cy="20" r="11" fill="none" stroke="#b45309" stroke-width="2.5" />
-          <path d="M20 5 V35 M5 20 H35" stroke="#b45309" stroke-width="2" />
-        </svg>
-        <svg v-else-if="item.glyph === 'marker'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
-          <path d="M20 5 L24 16 L35 20 L24 24 L20 35 L16 24 L5 20 L16 16 Z" fill="#fef3c7" stroke="#b45309" stroke-width="2" />
-        </svg>
-        <svg v-else class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
-          <text x="20" y="26" text-anchor="middle" font-size="18" font-weight="600" fill="#334155">文</text>
-        </svg>
-        <span class="asset-name">{{ item.label }}</span>
-      </button>
+    <div v-for="group in categories" :key="group.title" class="asset-group">
+      <h3>{{ group.title }}</h3>
+      <div class="asset-grid">
+        <button
+          v-for="item in group.items"
+          :key="item.key"
+          type="button"
+          class="asset-item"
+          :aria-label="`添加${item.label}`"
+          :title="`${item.label}：拖到画布，或点击添加到画布中间`"
+          draggable="true"
+          :disabled="structureBusy"
+          @dragstart="onDragStart(item, $event)"
+          @click="insert(item.key)"
+        >
+          <img
+            v-if="!item.glyph && resolveActorIconUrls(item.key)?.[0]"
+            class="asset-icon"
+            :src="resolveActorIconUrls(item.key)?.[0]"
+            :alt="item.label"
+            loading="lazy"
+            draggable="false"
+          />
+          <span v-else-if="!item.glyph" class="asset-unavailable" title="图标加载失败">{{ item.label }}</span>
+          <svg v-else-if="item.glyph === 'circle'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="20" cy="20" r="12" fill="#ffad57" fill-opacity=".36" stroke="#e67c2c" stroke-width="2" />
+          </svg>
+          <svg v-else-if="item.glyph === 'ring'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="20" cy="20" r="11" fill="none" stroke="#ff9e4c" stroke-width="7" />
+          </svg>
+          <svg v-else-if="item.glyph === 'sector'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <path d="M20 20 L20 4 A16 16 0 0 1 36 20 Z" fill="#ffb462" stroke="#dc6a14" stroke-width="2" />
+          </svg>
+          <svg v-else-if="item.glyph === 'line'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <path d="M6 32 L32 8" stroke="#6253c9" stroke-width="3" stroke-linecap="round" />
+            <path d="M24 8 L32 8 L32 16" fill="none" stroke="#6253c9" stroke-width="3" />
+          </svg>
+          <svg v-else-if="item.glyph === 'waymark'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="20" cy="20" r="11" fill="none" stroke="#bc4387" stroke-width="2.5" />
+            <path d="M20 5 V35 M5 20 H35" stroke="#bc4387" stroke-width="2" />
+          </svg>
+          <svg v-else-if="item.glyph === 'marker'" class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <path d="M20 5 L24 16 L35 20 L24 24 L20 35 L16 24 L5 20 L16 16 Z" fill="#eca6d1" stroke="#bc4387" stroke-width="2" />
+          </svg>
+          <svg v-else class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <text x="20" y="26" text-anchor="middle" font-size="28" font-family="Georgia, serif" font-weight="600" fill="#454155">T</text>
+          </svg>
+          <span v-if="item.glyph || resolveActorIconUrls(item.key)?.[0]" class="asset-name">{{ item.key === 'any' ? '任意' : item.label }}</span>
+        </button>
+      </div>
     </div>
   </PanelBox>
 </template>
 
 <style scoped>
-.asset-panel { border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 12px; }
+.asset-panel { border-bottom: 1px solid var(--border); padding: 12px 14px 16px; }
 .asset-hint { font-size: 11px; }
-.asset-tabs { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; }
-.asset-tab { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
-.asset-tab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
-.asset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.asset-item { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 6px 4px; cursor: grab; font-size: 11px; color: inherit; }
-.asset-item:hover { border-color: #9db4d6; }
-.asset-item:disabled { opacity: 0.5; cursor: not-allowed; }
-.asset-icon { width: 32px; height: 32px; object-fit: contain; pointer-events: none; }
-.asset-name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.asset-group + .asset-group { margin-top: 10px; }
+.asset-group h3 { display: flex; gap: 8px; align-items: center; margin-bottom: 5px; font-size: 12px; color: var(--muted); font-weight: 500; }
+.asset-group h3::after { content: ""; height: 1px; background: var(--border); flex: 1; }
+.asset-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+.asset-item { display: grid; justify-items: center; gap: 3px; border: 1px solid transparent; border-radius: 6px; background: transparent; padding: 4px 0 2px; font-size: 12px; cursor: grab; overflow-wrap: anywhere; }
+.asset-item:hover { background: var(--accent-soft); border-color: var(--accent-border); }
+.asset-item:disabled { opacity: .5; }
+.asset-icon { width: 32px; height: 32px; object-fit: contain; transition: transform .15s; }
+.asset-unavailable { grid-row: 1 / 3; display: grid; place-items: center; min-height: 53px; color: var(--muted); }
+.asset-item:hover .asset-icon { transform: translateY(-2px); }
+.asset-icon, .asset-name { pointer-events: none; }
+.asset-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 920px) {
+  .asset-grid { grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); }
+}
 </style>

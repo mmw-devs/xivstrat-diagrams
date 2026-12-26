@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
-import { findActiveStepIndex, getSceneDuration } from "@xivstrat/diagram-core";
+import { getSceneDuration } from "@xivstrat/diagram-core";
 import { useEditorContext } from "../composables/editorContext";
-import { round1 } from "../composables/utils";
+import UiIcon from "./UiIcon.vue";
+
+defineEmits<{ preview: []; keyframes: [] }>();
 
 const editor = useEditorContext();
 const {
   scene,
   sortedKeyframes,
   selectedKeyframeId,
-  steps,
+  selectedKeyframe,
+  addNewKeyframe,
   structureBusy,
   selectKeyframe,
   commitKeyframeTimeChange,
@@ -40,12 +43,6 @@ const markers = computed<Marker[]>(() =>
     first: index === 0,
   })),
 );
-
-const activeStepIndex = computed(() => {
-  if (!scene.value) return -1;
-  const keyframe = sortedKeyframes.value.find((item) => item.id === selectedKeyframeId.value);
-  return findActiveStepIndex(scene.value, keyframe?.atMs ?? 0);
-});
 
 function percent(ms: number): number {
   return Math.max(0, Math.min(100, (ms / duration.value) * 100));
@@ -90,15 +87,8 @@ async function onMarkerPointerUp(event: PointerEvent): Promise<void> {
   await commitKeyframeTimeChange(id, nextTime);
 }
 
-function onStepClick(atMs: number): void {
-  const candidates = [...sortedKeyframes.value].sort(
-    (a, b) => Math.abs(a.atMs - atMs) - Math.abs(b.atMs - atMs),
-  );
-  if (candidates[0]) selectKeyframe(candidates[0].id);
-}
-
 function formatMs(ms: number): string {
-  return ms >= 1000 ? `${round1(ms / 1000)}s` : `${Math.round(ms)}ms`;
+  return (ms / 1000).toFixed(2);
 }
 
 onBeforeUnmount(() => {
@@ -108,72 +98,67 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="card timeline-card">
+  <div class="timeline-card">
     <div class="timeline-head">
-      <strong>时间轴（{{ formatMs(duration) }}）</strong>
-      <span class="muted">拖动关键帧标记改时间（松手后通过结构操作提交）；点步骤标记跳到最近的关键帧</span>
+      <button class="btn primary icon preview" type="button" title="从当前关键帧试播" aria-label="试播" @click="$emit('preview')">
+        <UiIcon name="play" :size="16" />
+      </button>
+      <span class="timer mono"><b>{{ formatMs(dragTime ?? selectedKeyframe?.atMs ?? 0) }}</b> / {{ formatMs(duration) }} s</span>
+      <span class="spacer"></span>
+      <button class="btn flat small" title="编辑关键帧时间" @click="$emit('keyframes')"><UiIcon name="frame" :size="15" />关键帧 {{ markers.length }}</button>
+      <button type="button" class="btn small" :disabled="structureBusy" title="在末尾添加关键帧" @click="addNewKeyframe">
+        <UiIcon name="plus" :size="15" />关键帧
+      </button>
     </div>
-    <div class="timeline-body">
-      <div class="ticks">
-        <span v-for="tick in 5" :key="tick" class="tick" :style="{ left: ((tick - 1) * 25) + '%' }">
-          {{ formatMs(duration * ((tick - 1) / 4)) }}
-        </span>
-      </div>
-      <div ref="trackRef" class="track">
-        <div class="track-line"></div>
-        <button
-          v-for="marker in markers"
-          :key="marker.keyframeId"
-          type="button"
-          class="keyframe-marker"
-          :class="{ active: marker.keyframeId === selectedKeyframeId, dragging: marker.keyframeId === dragId, fixed: marker.first }"
-          :style="{ left: percent(marker.atMs) + '%' }"
-          :title="`关键帧 ${Math.round(marker.atMs)} ms${marker.first ? '（首帧固定）' : '，可拖动'}`"
-          @pointerdown="onMarkerPointerDown($event, marker)"
-          @pointermove="onMarkerPointerMove"
-          @pointerup="onMarkerPointerUp"
-          @pointercancel="onMarkerPointerUp"
-        >
-          <span class="marker-dot"></span>
-          <span class="marker-label">K{{ marker.index + 1 }} · {{ Math.round(marker.atMs) }}ms</span>
-        </button>
-      </div>
-      <div class="step-track">
-        <button
-          v-for="(step, index) in steps"
-          :key="step.id"
-          type="button"
-          class="step-marker"
-          :class="{ active: index === activeStepIndex }"
-          :style="{ left: percent(step.atMs) + '%' }"
-          :title="`步骤 ${index + 1}：${step.title}（${Math.round(step.atMs)} ms）`"
-          @click="onStepClick(step.atMs)"
-        >
-          <span class="step-flag">#{{ index + 1 }} {{ step.title }}</span>
-        </button>
-      </div>
+    <div ref="trackRef" class="track" aria-label="关键帧时间轴">
+      <div class="track-line"></div>
+      <span v-for="tick in 5" :key="tick" class="tick" :style="{ left: ((tick - 1) * 25) + '%' }">
+        {{ formatMs(duration * ((tick - 1) / 4)) }}
+      </span>
+      <button
+        v-for="marker in markers"
+        :key="marker.keyframeId"
+        type="button"
+        class="keyframe-marker"
+        :class="{ active: marker.keyframeId === selectedKeyframeId, dragging: marker.keyframeId === dragId, fixed: marker.first }"
+        :style="{ left: percent(marker.atMs) + '%' }"
+        :aria-pressed="marker.keyframeId === selectedKeyframeId"
+        :title="`关键帧 ${marker.index + 1} · ${Math.round(marker.atMs)} ms${marker.first ? '（首帧固定）' : '，可拖动'}`"
+        @keydown.enter="selectKeyframe(marker.keyframeId)"
+        @keydown.space.prevent="selectKeyframe(marker.keyframeId)"
+        @pointerdown="onMarkerPointerDown($event, marker)"
+        @pointermove="onMarkerPointerMove"
+        @pointerup="onMarkerPointerUp"
+        @pointercancel="dragId = ''; dragTime = null"
+      ><span class="marker-dot"></span></button>
     </div>
   </div>
 </template>
 
 <style scoped>
-.timeline-card { margin-top: 0; padding: 12px; flex: 0 0 auto; }
-.timeline-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; margin-bottom: 22px; }
-.timeline-body { padding: 0 6px 6px; }
-.ticks { position: relative; height: 16px; }
-.tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 10px; color: var(--muted); white-space: nowrap; }
-.tick:first-child { transform: none; }
-.track { position: relative; height: 26px; }
-.track-line { position: absolute; left: 0; right: 0; top: 10px; height: 3px; background: #dbe3ee; border-radius: 2px; }
-.keyframe-marker { position: absolute; top: 0; transform: translateX(-50%); border: 0; background: transparent; padding: 0; cursor: grab; display: flex; flex-direction: column; align-items: center; gap: 2px; touch-action: none; }
+.timeline-card { border-top: 1px solid var(--border); background: var(--surface); padding: 10px 17px 8px; }
+.timeline-head { display: flex; align-items: center; gap: 8px; }
+.preview { border-radius: 50%; }
+.timer { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.timer b { font-weight: 600; color: var(--accent-strong); }
+.track { position: relative; margin: 5px 10px 0; height: 39px; }
+.track-line { position: absolute; top: 12px; left: 0; right: 0; height: 3px; background: #d3cfc6; }
+.track-line::before { content: ""; position: absolute; bottom: 3px; left: 0; right: 0; height: 5px; background: repeating-linear-gradient(to right, #d3cfc6 0 1px, transparent 1px 2.5%); }
+.tick { position: absolute; top: 23px; transform: translateX(-50%); font: 11px Consolas, monospace; color: var(--muted); }
+.keyframe-marker { position: absolute; top: 1px; transform: translateX(-50%); width: 24px; height: 24px; display: grid; place-items: center; padding: 0; background: transparent; border: 0; cursor: grab; touch-action: none; }
 .keyframe-marker.fixed { cursor: pointer; }
 .keyframe-marker.dragging { cursor: grabbing; }
-.marker-dot { width: 12px; height: 12px; margin-top: 6px; border-radius: 3px; background: #94a3b8; border: 2px solid #ffffff; box-shadow: 0 0 0 1px #94a3b8; }
+.marker-dot { width: 13px; height: 13px; border-radius: 2px; border: 2px solid var(--surface); background: #918eab; transform: rotate(45deg); }
+.keyframe-marker.active { z-index: 1; }
 .keyframe-marker.active .marker-dot { background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.marker-label { font-size: 10px; color: var(--muted); white-space: nowrap; }
-.keyframe-marker.active .marker-label { color: #174ea6; font-weight: 600; }
-.step-track { position: relative; height: 26px; margin-top: 14px; border-top: 1px dashed var(--border); }
-.step-marker { position: absolute; top: 4px; transform: translateX(-50%); border: 0; background: transparent; padding: 0; cursor: pointer; }
-.step-flag { display: inline-block; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #eef4ff; color: #174ea6; }
-.step-marker.active .step-flag { background: var(--accent); color: #fff; }
+@media (max-width: 560px) {
+  .timeline-card { padding: 8px 10px; }
+  .timeline-head { gap: 4px; }
+  .timer { font-size: 11px; }
+  .timeline-head .btn.small { padding-inline: 4px; }
+}
+@media (max-height: 500px) {
+  .timeline-card { display: flex; align-items: center; gap: 12px; padding-block: 2px; }
+  .track { flex: 1; }
+}
 </style>

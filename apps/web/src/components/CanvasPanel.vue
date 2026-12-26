@@ -1,14 +1,28 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { useEditorContext } from "../composables/editorContext";
+import { findActiveStepIndex } from "@xivstrat/diagram-core";
+import UiIcon from "./UiIcon.vue";
 import TimelinePanel from "./TimelinePanel.vue";
 import PlayerPanel from "./PlayerPanel.vue";
 import { ASSET_MIME } from "../assetDrag";
 import { clamp } from "../composables/utils";
 
+defineProps<{ focused: boolean }>();
+const emit = defineEmits<{ focusMode: []; steps: []; keyframes: [] }>();
+
 const editor = useEditorContext();
 const {
   scene,
+  previewing: showPlayer,
+  localMode,
+  localStored,
+  synced,
+  steps,
+  addNewStep,
+  structureBusy,
+  sortedKeyframes,
+  selectKeyframe,
   selectedKeyframeId,
   selectedKeyframe,
   canvasSvg,
@@ -27,8 +41,33 @@ const {
 } = editor;
 
 const stageRef = ref<HTMLElement | null>(null);
-const showPlayer = ref(false);
 const assetDragOver = ref(false);
+const grid = ref(true);
+const player = ref<InstanceType<typeof PlayerPanel>>();
+const stepBar = ref<HTMLElement>();
+
+const stepIndex = computed(() => showPlayer.value
+  ? player.value?.activeStepIndex ?? -1
+  : scene.value ? findActiveStepIndex(scene.value, selectedKeyframe.value?.atMs ?? 0) : -1);
+
+watch(stepIndex, () => {
+  stepBar.value?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}, { flush: "post" });
+
+function jump(index: number) {
+  if (showPlayer.value) return player.value?.jumpToStep(index);
+  const target = steps.value[index].atMs;
+  const closest = sortedKeyframes.value.reduce((best, item) =>
+    Math.abs(item.atMs - target) < Math.abs(best.atMs - target) ? item : best);
+  selectKeyframe(closest.id);
+}
+
+async function preview() {
+  showPlayer.value = true;
+  await nextTick();
+  player.value?.focus();
+  player.value?.togglePlay();
+}
 
 const selfClientId = computed(() => room.value?.doc.clientID ?? -1);
 
@@ -166,7 +205,7 @@ function syncSelectionClasses(): void {
 }
 
 watch(
-  [canvasSvg, selectedObjectIds],
+  [canvasSvg, selectedObjectIds, showPlayer],
   async () => {
     await nextTick();
     syncSelectionClasses();
@@ -185,94 +224,102 @@ watch(
 </script>
 
 <template>
-  <section class="canvas-column">
-    <div class="card canvas-card">
-      <div class="canvas-bar">
-        <div class="row">
-          <strong>关键帧 {{ selectedKeyframe ? Math.round(selectedKeyframe.atMs) + " ms" : "—" }}</strong>
-          <span class="muted">画布展示这一帧的姿态</span>
-          <span v-if="selectedObjectIds.length > 1" class="tag">已选 {{ selectedObjectIds.length }} 个</span>
-          <span v-if="sameFrameEditors.length" class="tag">
-            {{ sameFrameEditors.length }} 位协作者在同一关键帧
-          </span>
-          <span v-if="previewOffset" class="muted mono">移动 {{ previewOffset.x }}, {{ previewOffset.y }}</span>
-          <span v-if="showPlayer" class="tag">试播预览</span>
-        </div>
-        <div class="row">
-          <span v-if="!showPlayer" class="muted">点选对象；Shift 点击加选/取消；空白处拖动框选；拖动时松手才写入</span>
-          <button class="btn small" type="button" @click="showPlayer = !showPlayer">
-            {{ showPlayer ? "返回编辑画布" : "试播预览" }}
-          </button>
-        </div>
-      </div>
-      <PlayerPanel v-if="showPlayer" :scene="scene" :show-steps="false" />
-      <div v-if="!showPlayer" class="stage-area">
-      <div class="stage-host" :style="{ '--arena-ratio': arenaRatio }">
-        <div
-          ref="stageRef"
-          class="stage-wrap editor-stage"
-          :class="{ dragging, 'no-drag': !canDrag, 'asset-over': assetDragOver }"
-          v-html="canvasSvg"
-          @dragover.prevent="onAssetDragOver"
-          @dragleave="assetDragOver = false"
-          @drop.prevent="onAssetDrop"
-          @pointerdown="onCanvasPointerDown"
-          @pointermove="onCanvasPointerMove"
-          @pointerup="onCanvasPointerUp"
-          @pointercancel="onCanvasPointerUp"
-          @lostpointercapture="onCanvasPointerUp"
-          @pointerleave="onCanvasPointerLeave"
-        ></div>
-        <div class="remote-layer" aria-hidden="true">
-          <div
-            v-for="box in remoteBoxes"
-            :key="box.key"
-            class="remote-selection"
-            :style="{
-              left: box.left,
-              top: box.top,
-              width: box.width,
-              height: box.height,
-              borderColor: box.color,
-            }"
-          >
-            <span class="remote-selection-name" :style="{ backgroundColor: box.color }">{{ box.name }}</span>
-          </div>
-          <div
-            v-for="cursor in remoteCursors"
-            :key="cursor.clientId"
-            class="remote-cursor"
-            :style="{ left: cursor.left, top: cursor.top }"
-          >
-            <svg class="remote-cursor-arrow" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-              <path
-                d="M1 1l5.2 12.6 1.9-5.1 5.1-1.9z"
-                :fill="cursor.color"
-                stroke="#ffffff"
-                stroke-width="1"
-              ></path>
-            </svg>
-            <span class="remote-cursor-name" :style="{ backgroundColor: cursor.color }">{{ cursor.name }}</span>
-          </div>
-        </div>
-        <div
-          v-if="marqueeRect"
-          class="marquee"
-          :style="{
-            left: marqueeRect.left + 'px',
-            top: marqueeRect.top + 'px',
-            width: marqueeRect.width + 'px',
-            height: marqueeRect.height + 'px',
-          }"
-        ></div>
-      </div>
-      </div>
-      <p class="muted canvas-note">
-        提示：对象位置通常改选中帧；要让它“从上一帧移动到这一帧”，请把本帧的过渡设为 linear。拖动松手或数值修改后会实时同步给其他在线成员。
-        快捷键：Delete 删除、方向键微移（Shift 为 10）、Ctrl/Cmd+D 复制、Esc 取消确认/取消选择、Ctrl/Cmd+Z 撤销。
-      </p>
+  <section class="canvas-column" :class="{ 'no-grid': !grid }">
+    <div class="canvas-bar">
+      <nav ref="stepBar" class="step-bar" aria-label="攻略步骤">
+        <button v-for="(step, index) in steps" :key="step.id" type="button" class="jump"
+          :aria-current="stepIndex === index ? 'step' : undefined"
+          :title="step.title + ' · ' + step.atMs + ' ms' + (showPlayer ? '' : ' · 跳到最近关键帧')" @click="jump(index)">
+          <b>{{ index + 1 }}</b><span>{{ step.title }}</span>
+        </button>
+        <button v-if="!showPlayer" class="btn flat icon" title="添加步骤" aria-label="添加步骤" :disabled="structureBusy" @click="addNewStep(); emit('steps')">
+          <UiIcon name="plus" />
+        </button>
+      </nav>
+      <span class="spacer"></span>
+      <button v-if="showPlayer" class="btn small primary" @click="showPlayer = false">返回编辑</button>
+      <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线" aria-label="辅助线" @click="grid = !grid">
+        <UiIcon name="grid" :size="17" />
+      </button>
+      <button class="btn flat icon focus-btn" :aria-pressed="focused" title="切换专注模式" aria-label="专注模式" @click="emit('focusMode')">
+        <UiIcon :name="focused ? 'shrink' : 'expand'" />
+      </button>
     </div>
-    <TimelinePanel />
+    <PlayerPanel v-if="showPlayer" ref="player" :scene="scene" :initial-time-ms="selectedKeyframe?.atMs" :show-steps="false" />
+    <template v-else>
+      <div class="stage-area">
+        <div class="stage-host" :style="{ '--arena-ratio': arenaRatio }">
+          <div
+            ref="stageRef"
+            class="stage-wrap editor-stage"
+            :class="{ dragging, 'no-drag': !canDrag, 'asset-over': assetDragOver }"
+            v-html="canvasSvg"
+            @dragover.prevent="onAssetDragOver"
+            @dragleave="assetDragOver = false"
+            @drop.prevent="onAssetDrop"
+            @pointerdown="onCanvasPointerDown"
+            @pointermove="onCanvasPointerMove"
+            @pointerup="onCanvasPointerUp"
+            @pointercancel="onCanvasPointerUp"
+            @lostpointercapture="onCanvasPointerUp"
+            @pointerleave="onCanvasPointerLeave"
+          ></div>
+          <div class="remote-layer" aria-hidden="true">
+            <div
+              v-for="box in remoteBoxes"
+              :key="box.key"
+              class="remote-selection"
+              :style="{
+                left: box.left,
+                top: box.top,
+                width: box.width,
+                height: box.height,
+                borderColor: box.color,
+              }"
+            >
+              <span class="remote-selection-name" :style="{ backgroundColor: box.color }">{{ box.name }}</span>
+            </div>
+            <div
+              v-for="cursor in remoteCursors"
+              :key="cursor.clientId"
+              class="remote-cursor"
+              :style="{ left: cursor.left, top: cursor.top }"
+            >
+              <svg class="remote-cursor-arrow" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <path
+                  d="M1 1l5.2 12.6 1.9-5.1 5.1-1.9z"
+                  :fill="cursor.color"
+                  stroke="#ffffff"
+                  stroke-width="1"
+                ></path>
+              </svg>
+              <span class="remote-cursor-name" :style="{ backgroundColor: cursor.color }">{{ cursor.name }}</span>
+            </div>
+          </div>
+          <div
+            v-if="marqueeRect"
+            class="marquee"
+            :style="{
+              left: marqueeRect.left + 'px',
+              top: marqueeRect.top + 'px',
+              width: marqueeRect.width + 'px',
+              height: marqueeRect.height + 'px',
+            }"
+          ></div>
+        </div>
+      </div>
+      <div class="canvas-status">
+        <span class="mono">{{ scene?.arena.width }} × {{ scene?.arena.height }}</span>
+        <span v-if="previewOffset">移动 {{ previewOffset.x }}, {{ previewOffset.y }}</span>
+        <span v-else-if="selectedObjectIds.length > 1">已选 {{ selectedObjectIds.length }} 个对象</span>
+        <span v-else-if="sameFrameEditors.length">{{ sameFrameEditors.length }} 位协作者在同一帧</span>
+        <template v-else>
+          <span class="gesture">拖动对象调整站位 · Shift 多选</span>
+          <span class="mobile-status">{{ localMode ? (localStored ? '本标签页暂存' : '无法暂存，请导出') : (synced ? '已连接' : '正在重连') }}</span>
+        </template>
+      </div>
+      <TimelinePanel @preview="preview" @keyframes="emit('keyframes')" />
+    </template>
   </section>
 </template>
 
@@ -280,7 +327,7 @@ watch(
 .stage-area { flex: 1 1 0; min-height: 0; container-type: size; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .stage-host { position: relative; width: min(100cqw, calc(100cqh * var(--arena-ratio))); aspect-ratio: var(--arena-ratio); max-width: 100%; max-height: 100%; flex: 0 0 auto; }
 .editor-stage { position: relative; }
-.editor-stage :deep(g.is-selected) { filter: drop-shadow(0 0 3px #2563eb) drop-shadow(0 0 5px rgba(37, 99, 235, 0.65)); }
+.editor-stage :deep(g.is-selected) { filter: drop-shadow(0 0 1.3px white) drop-shadow(0 0 5px #81aaff); }
 .editor-stage :deep(g.is-primary) { filter: drop-shadow(0 0 3px #1d4ed8) drop-shadow(0 0 7px rgba(29, 78, 216, 0.85)); }
 .marquee { position: absolute; border: 1px dashed #2563eb; background: rgba(37, 99, 235, 0.12); pointer-events: none; }
 .remote-layer { position: absolute; inset: 1px; pointer-events: none; overflow: hidden; border-radius: 11px; }
@@ -290,20 +337,32 @@ watch(
 .remote-cursor-arrow { position: absolute; left: -1px; top: -1px; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25)); }
 .remote-cursor-name { position: absolute; left: 13px; top: 14px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 4px 4px 4px 0; color: #fff; font-size: 11px; line-height: 16px; }
 .canvas-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.canvas-card { padding: 12px; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
-.canvas-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; font-size: 13px; }
-.editor-stage { cursor: grab; touch-action: none; user-select: none; }
-.editor-stage.dragging { cursor: grabbing; }
+.canvas-bar, .step-bar, .jump, .canvas-status { display: flex; align-items: center; }
+.canvas-bar { flex: none; padding: 0 12px; gap: 4px; background: #f6f2e8; border-bottom: 1px solid var(--border); }
+.step-bar { min-width: 0; overflow-x: auto; gap: 5px; scrollbar-width: thin; }
+.jump { padding: 0 10px; height: 46px; border: 0; cursor: pointer; background: transparent; gap: 7px; flex: none; font-size: 13px; }
+.jump span { max-width: 10em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.jump b { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 4px; background: #e6e2d8; color: #646061; border-radius: 5px; font: 600 12px "Segoe UI", sans-serif; }
+.jump:hover { color: var(--accent); }
+.jump[aria-current] { color: var(--accent-strong); font-weight: 600; box-shadow: inset 0 -3px var(--accent); }
+.jump[aria-current] b { background: var(--accent); color: white; }
+.stage-area { margin: 20px 20px 0; }
+.canvas-status { justify-content: space-between; font-size: 12px; color: var(--muted); margin: 7px 16px; }
+.editor-stage { cursor: crosshair; touch-action: none; user-select: none; }
+.editor-stage :deep(g[data-id]) { cursor: grab; }
+.editor-stage.dragging, .editor-stage.dragging :deep(g) { cursor: grabbing; }
 .editor-stage.no-drag { cursor: default; }
-.editor-stage.asset-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
-.canvas-note { margin-top: 8px; }
-.canvas-card :deep(.player .stage-wrap) { max-height: calc(100dvh - 250px); display: flex; align-items: center; justify-content: center; }
-.canvas-card :deep(.player .stage-wrap svg) { max-height: calc(100dvh - 252px); width: auto; max-width: 100%; height: auto; }
-@media (max-width: 980px) {
-  .stage-area { container-type: normal; flex: 0 0 auto; overflow: visible; }
-  .stage-host { width: 100%; aspect-ratio: auto; max-height: none; }
-  .canvas-card { flex: 0 0 auto; overflow: visible; }
-  .canvas-card :deep(.player .stage-wrap),
-  .canvas-card :deep(.player .stage-wrap svg) { max-height: none; }
+.editor-stage.asset-over { outline: 3px dashed var(--accent); outline-offset: 2px; }
+.mobile-status { display: none; }
+@media (max-width: 740px) { .mobile-status { display: inline; } }
+@media (max-width: 920px) {
+  .focus-btn, .gesture { display: none; }
+  .stage-area { margin: 10px 10px 0; }
+  .canvas-bar { padding: 0 5px; }
+  .jump { padding: 0 6px; height: 40px; }
+}
+@media (max-height: 540px) {
+  .canvas-status { display: none; }
+  .stage-area { margin: 6px; }
 }
 </style>
