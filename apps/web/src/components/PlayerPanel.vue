@@ -3,22 +3,25 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Scene } from "@xivstrat/diagram-core";
 import { findActiveStepIndex, getSceneDuration, renderSceneSvg } from "@xivstrat/diagram-core";
 import { resolveActorIconUrls } from "../assets";
+import UiIcon from "./UiIcon.vue";
 
-const props = withDefaults(defineProps<{ scene: Scene | null; showSteps?: boolean }>(), {
-  showSteps: true,
-});
+const props = withDefaults(defineProps<{
+  scene: Scene | null;
+  showSteps?: boolean;
+  initialTimeMs?: number;
+}>(), { showSteps: true, initialTimeMs: 0 });
 
-const timeMs = ref(0);
+const duration = computed(() => props.scene ? getSceneDuration(props.scene) : 0);
+const timeMs = ref(Math.min(duration.value, Math.max(0, props.initialTimeMs)));
 const playing = ref(false);
 const speed = ref(1);
 const loop = ref(false);
 const isFullscreen = ref(false);
 const rootRef = ref<HTMLElement | null>(null);
+const stepBar = ref<HTMLElement | null>(null);
 const SPEEDS = [0.5, 1, 1.5, 2];
 let raf = 0;
 let lastTick = 0;
-
-const duration = computed(() => (props.scene ? getSceneDuration(props.scene) : 0));
 
 const svg = computed(() => {
   if (!props.scene) return "";
@@ -28,59 +31,34 @@ const svg = computed(() => {
   });
 });
 
-const sortedSteps = computed(() => {
-  const steps = props.scene?.steps ?? [];
-  return steps
-    .map((step, index) => ({ step, index }))
-    .sort((a, b) => a.step.atMs - b.step.atMs || a.index - b.index)
-    .map((entry) => entry.step);
-});
-
-const activeStepIndex = computed(() => {
-  if (!props.scene) return -1;
-  return findActiveStepIndex(props.scene, timeMs.value);
-});
-
-const activeStep = computed(() => {
-  if (!props.scene || activeStepIndex.value < 0) return null;
-  return props.scene.steps![activeStepIndex.value] ?? null;
-});
+const steps = computed(() => props.scene?.steps ?? []);
+const activeStepIndex = computed(() => props.scene ? findActiveStepIndex(props.scene, timeMs.value) : -1);
+const activeStep = computed(() => steps.value[activeStepIndex.value]);
 
 function formatTime(ms: number): string {
-  const total = Math.max(0, Math.round(ms));
-  const seconds = Math.floor(total / 1000);
-  const tenths = Math.floor((total % 1000) / 100);
-  return `${seconds}.${tenths}s`;
+  return `${(ms / 1000).toFixed(2)}s`;
 }
 
 function stop(): void {
   playing.value = false;
-  if (raf) cancelAnimationFrame(raf);
-  raf = 0;
+  cancelAnimationFrame(raf);
 }
 
 function tick(now: number): void {
   if (!playing.value) return;
-  const delta = Math.min(100, now - lastTick);
+  const next = timeMs.value + Math.min(100, now - lastTick) * speed.value;
   lastTick = now;
-  const next = timeMs.value + delta * speed.value;
-  if (next >= duration.value) {
-    if (loop.value && duration.value > 0) {
-      timeMs.value = next % duration.value;
-      lastTick = now;
-      raf = requestAnimationFrame(tick);
-      return;
-    }
+  if (next >= duration.value && (!loop.value || !duration.value)) {
     timeMs.value = duration.value;
     stop();
     return;
   }
-  timeMs.value = next;
+  timeMs.value = next % duration.value;
   raf = requestAnimationFrame(tick);
 }
 
 function togglePlay(): void {
-  if (!props.scene) return;
+  if (!duration.value) return;
   if (playing.value) {
     stop();
     return;
@@ -91,55 +69,24 @@ function togglePlay(): void {
   raf = requestAnimationFrame(tick);
 }
 
-function restart(): void {
-  stop();
-  timeMs.value = 0;
-}
-
 function seekTo(value: number): void {
   stop();
   timeMs.value = Math.min(duration.value, Math.max(0, value));
 }
 
 function jumpToStep(index: number): void {
-  const step = sortedSteps.value[index];
-  if (!step) return;
-  seekTo(step.atMs);
-}
-
-function stepPrev(): void {
-  const target = Math.max(0, activeStepIndex.value <= 0 ? 0 : activeStepIndex.value - 1);
-  jumpToStep(target);
-}
-
-function stepNext(): void {
-  if (sortedSteps.value.length === 0) return;
-  const target =
-    activeStepIndex.value < 0
-      ? 0
-      : Math.min(sortedSteps.value.length - 1, activeStepIndex.value + 1);
-  jumpToStep(target);
-}
-
-function onSpeedChange(event: Event): void {
-  const value = Number((event.target as HTMLSelectElement).value);
-  speed.value = Number.isFinite(value) && value > 0 ? value : 1;
-}
-
-function onLoopChange(event: Event): void {
-  loop.value = (event.target as HTMLInputElement).checked;
+  const step = steps.value[index];
+  if (step) seekTo(step.atMs);
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === " ") {
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+  if (event.key === " " && !(event.target instanceof HTMLButtonElement)) {
     event.preventDefault();
     togglePlay();
-  } else if (event.key === "ArrowLeft") {
+  } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
     event.preventDefault();
-    stepPrev();
-  } else if (event.key === "ArrowRight") {
-    event.preventDefault();
-    stepNext();
+    jumpToStep(activeStepIndex.value + (event.key === "ArrowLeft" ? -1 : 1));
   }
 }
 
@@ -150,7 +97,7 @@ async function toggleFullscreen(): Promise<void> {
     if (document.fullscreenElement) await document.exitFullscreen();
     else await element.requestFullscreen();
   } catch {
-    // 浏览器不允许全屏时保持窗口内播放
+    // 浏览器不允许全屏时保持窗口内播放。
   }
 }
 
@@ -160,128 +107,202 @@ function onFullscreenChange(): void {
 
 onMounted(() => document.addEventListener("fullscreenchange", onFullscreenChange));
 
-watch(
-  () => props.scene,
-  (scene) => {
-    // 实时预览里场景会随别人编辑更新：保留当前播放时间，只在新总时长变短时收紧。
-    if (!scene) {
-      stop();
-      timeMs.value = 0;
-      return;
-    }
-    if (timeMs.value > getSceneDuration(scene)) timeMs.value = getSceneDuration(scene);
-  },
-);
-
 watch(duration, (next) => {
+  // 实时修改可以缩短时间轴，保持进度在有效范围内。
+  if (!next) stop();
   if (timeMs.value > next) timeMs.value = next;
 });
+
+watch([stepBar, activeStepIndex], () => {
+  const bar = stepBar.value;
+  const item = bar?.querySelector<HTMLElement>(".active");
+  if (!bar || !item) return;
+  const left = item.offsetLeft;
+  const right = left + item.offsetWidth;
+  if (left < bar.scrollLeft) bar.scrollLeft = left;
+  else if (right > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = right - bar.clientWidth;
+}, { flush: "post" });
 
 onBeforeUnmount(() => {
   document.removeEventListener("fullscreenchange", onFullscreenChange);
   stop();
 });
+
+defineExpose({ focus: () => rootRef.value?.focus({ preventScroll: true }), togglePlay, jumpToStep, activeStepIndex });
 </script>
 
 <template>
-  <div
+  <section
     ref="rootRef"
     class="player"
     tabindex="0"
-    aria-label="播放器（聚焦后可用空格播放/暂停、左右方向键切换步骤）"
+    aria-label="站位图播放器，空格播放或暂停，左右方向键切换步骤"
     @keydown.stop="onKeydown"
   >
-    <div v-if="scene" class="stage-wrap" v-html="svg"></div>
-    <div v-else class="stage-empty">还没有可播放的场景</div>
-
-    <div v-if="scene" class="controls">
-      <button class="btn primary" type="button" @click="togglePlay">{{ playing ? "暂停" : "播放" }}</button>
-      <button class="btn" type="button" @click="restart">回到开头</button>
-      <button
-        class="btn"
-        type="button"
-        :disabled="sortedSteps.length === 0"
-        title="上一步（方向键 ←）"
-        @click="stepPrev"
-      >上一步</button>
-      <button
-        class="btn"
-        type="button"
-        :disabled="sortedSteps.length === 0"
-        title="下一步（方向键 →）"
-        @click="stepNext"
-      >下一步</button>
-      <label class="speed-label">
-        速度
-        <select class="input small" :value="speed" aria-label="播放速度" @change="onSpeedChange">
-          <option v-for="item in SPEEDS" :key="item" :value="item">{{ item }}×</option>
-        </select>
-      </label>
-      <label class="loop-label">
-        <input type="checkbox" :checked="loop" @change="onLoopChange" />
-        循环
-      </label>
-      <button class="btn" type="button" @click="toggleFullscreen">
-        {{ isFullscreen ? "退出全屏" : "全屏" }}
-      </button>
-      <span class="mono time">{{ formatTime(timeMs) }} / {{ formatTime(duration) }}</span>
-      <input
-        class="timeline"
-        type="range"
-        min="0"
-        :max="Math.max(1, duration)"
-        step="10"
-        :value="timeMs"
-        aria-label="时间轴"
-        @input="seekTo(Number(($event.target as HTMLInputElement).value))"
-      />
-    </div>
-
-    <div v-if="showSteps && scene" class="steps">
-      <div class="steps-head">
-        <span class="muted">步骤（共 {{ sortedSteps.length }} 步）</span>
-        <span v-if="activeStep" class="muted">当前：{{ activeStep.title }}</span>
-      </div>
-      <div class="step-list">
+    <template v-if="scene">
+      <nav
+        v-if="(showSteps || isFullscreen) && steps.length"
+        ref="stepBar"
+        class="step-list"
+        aria-label="攻略步骤"
+      >
         <button
-          v-for="(step, index) in sortedSteps"
+          v-for="(step, index) in steps"
           :key="step.id"
           type="button"
           class="step-chip"
           :class="{ active: index === activeStepIndex }"
+          :aria-current="index === activeStepIndex ? 'step' : undefined"
+          :title="`${step.title} · ${step.atMs} ms`"
           @click="jumpToStep(index)"
         >
           <span class="step-index">{{ index + 1 }}</span>
-          <span>{{ step.title }}</span>
-          <span class="muted">{{ formatTime(step.atMs) }}</span>
+          <span class="step-title">{{ step.title }}</span>
         </button>
+      </nav>
+
+      <div class="player-stage">
+        <div class="stage-wrap" :style="{ '--ratio': scene.arena.width / scene.arena.height }" v-html="svg"></div>
       </div>
-      <p v-if="activeStep?.description" class="step-desc">{{ activeStep.description }}</p>
-    </div>
-    <p class="muted player-hint">点击播放器后可按空格播放/暂停，或用 ← / → 在上一步、下一步之间切换。</p>
-  </div>
+      <p v-if="isFullscreen && activeStep?.description" class="step-desc">{{ activeStep.description }}</p>
+
+      <div class="controls">
+        <div class="transport">
+          <button class="btn" type="button" aria-label="回到开头" title="回到开头" @click="seekTo(0)">
+            <UiIcon name="restart" />
+          </button>
+          <button
+            class="btn" type="button" aria-label="上一步" title="上一步 (←)"
+            :disabled="activeStepIndex <= 0" @click="jumpToStep(activeStepIndex - 1)"
+          ><UiIcon name="previous" /></button>
+          <button
+            class="btn primary" type="button" :disabled="!duration"
+            :aria-label="playing ? '暂停' : '播放'" :title="playing ? '暂停 (空格)' : '播放 (空格)'"
+            @click="togglePlay"
+          ><UiIcon :name="playing ? 'pause' : 'play'" :size="18" /></button>
+          <button
+            class="btn" type="button" aria-label="下一步" title="下一步 (→)"
+            :disabled="activeStepIndex >= steps.length - 1" @click="jumpToStep(activeStepIndex + 1)"
+          ><UiIcon name="next" /></button>
+        </div>
+        <div class="progress">
+          <span class="mono time">{{ formatTime(timeMs) }}</span>
+          <input
+            class="timeline"
+            type="range"
+            min="0"
+            :max="Math.max(1, duration)"
+            :disabled="!duration"
+            step="1"
+            :value="timeMs"
+            aria-label="时间轴"
+            :aria-valuetext="formatTime(timeMs)"
+            @input="seekTo(Number(($event.target as HTMLInputElement).value))"
+          />
+          <span class="mono time">{{ formatTime(duration) }}</span>
+        </div>
+        <div class="play-options">
+          <select v-model.number="speed" class="input small" title="播放速度" aria-label="播放速度">
+            <option v-for="item in SPEEDS" :key="item" :value="item">{{ item }}×</option>
+          </select>
+          <button
+            class="btn" type="button" :aria-pressed="loop" aria-label="循环播放"
+            :title="loop ? '关闭循环' : '循环播放'" @click="loop = !loop"
+          ><UiIcon name="loop" /></button>
+          <button
+            class="btn" type="button" :aria-label="isFullscreen ? '退出全屏' : '全屏'"
+            :title="isFullscreen ? '退出全屏' : '全屏'" @click="toggleFullscreen"
+          ><UiIcon :name="isFullscreen ? 'shrink' : 'expand'" /></button>
+        </div>
+      </div>
+    </template>
+    <p v-else class="muted stage-empty" role="status">正在读取场景…</p>
+  </section>
 </template>
 
 <style scoped>
-.player { display: flex; flex-direction: column; gap: 12px; outline: none; }
-.player:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: 8px; }
-.player:fullscreen { padding: 20px; background: var(--bg, #ffffff); overflow: auto; gap: 16px; }
-.player:fullscreen .stage-wrap { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
-.player:fullscreen .stage-wrap :deep(svg) { max-height: calc(100vh - 150px); width: auto; max-width: 100%; }
-.speed-label, .loop-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
-.speed-label select { padding: 3px 4px; font-size: 12px; }
-.player-hint { font-size: 11px; margin: 0; }
-.stage-empty { border: 1px dashed var(--border); border-radius: 12px; padding: 60px 20px; text-align: center; color: var(--muted); }
-.controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.time { font-size: 12px; color: var(--muted); min-width: 94px; text-align: center; }
-.timeline { flex: 1 1 160px; min-width: 120px; accent-color: var(--accent); }
-.steps { border-top: 1px solid var(--border); padding-top: 10px; }
-.steps-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-.step-list { display: flex; gap: 6px; flex-wrap: wrap; }
-.step-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 4px 10px 4px 4px; font-size: 12px; cursor: pointer; }
-.step-chip:hover { border-color: #9db4d6; }
-.step-chip.active { border-color: var(--accent); background: #eef4ff; color: #174ea6; }
-.step-index { width: 18px; height: 18px; border-radius: 50%; background: #dce6f7; color: #1f4fb5; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
-.step-chip.active .step-index { background: var(--accent); color: #fff; }
-.step-desc { margin-top: 8px; font-size: 13px; color: #394655; background: var(--surface-soft); border-radius: 8px; padding: 8px 10px; }
+.player {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  container-type: inline-size;
+  background: var(--bg);
+  outline: none;
+}
+.player:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.player:fullscreen { width: 100%; height: 100%; }
+.player-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: clamp(10px, 3cqw, 26px);
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+.stage-wrap {
+  width: min(100cqw, calc(100cqh * var(--ratio)));
+  aspect-ratio: var(--ratio);
+}
+.stage-empty { margin: auto; }
+.controls, .transport, .play-options, .progress { display: flex; align-items: center; }
+.controls {
+  flex: none;
+  justify-content: space-between;
+  padding: 10px 14px;
+  gap: 14px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.transport, .play-options { gap: 4px; }
+.controls .btn { width: 34px; height: 34px; padding: 0; }
+.controls .btn:not(.primary) { background: transparent; border-color: transparent; }
+.controls .btn:not(.primary):hover:not(:disabled) { background: var(--surface-soft); border-color: var(--border); }
+.controls .btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong); }
+.controls .input { font-variant-numeric: tabular-nums; height: 34px; }
+.progress { flex: 1; gap: 10px; }
+.time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.time:first-child { color: var(--text); }
+.timeline { flex: 1; min-width: 0; width: 100%; height: 24px; accent-color: var(--accent); margin: 0; cursor: pointer; }
+.step-list {
+  position: relative;
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  gap: 6px;
+  padding: 0 12px;
+  background: var(--surface-soft);
+  border-bottom: 1px solid var(--border);
+}
+.step-chip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  position: relative;
+  max-width: min(200px, 80%);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 11px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.step-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-index { font-size: 12px; font-weight: 600; }
+.step-chip:hover, .step-chip.active { color: var(--accent-strong); }
+.step-chip.active { font-weight: 600; }
+.step-chip.active::after { content: ""; position: absolute; inset: auto 6px 0; height: 3px; background: var(--accent); }
+.step-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.step-desc { overflow: auto; max-height: 15dvh; font-size: 14px; text-align: center; padding: 0 12px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@container (max-width: 590px) {
+  .controls { flex-wrap: wrap; gap: 5px; padding: 6px 10px 10px; }
+  .progress { order: -1; flex: 0 0 100%; }
+}
+@container (max-width: 345px) {
+  .controls .btn { width: 30px; }
+  .transport, .play-options { gap: 2px; }
+}
 </style>

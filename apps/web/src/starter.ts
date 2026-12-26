@@ -24,7 +24,10 @@ const positionsEnd: Record<string, [number, number]> = {
 
 function statesOf(positions: Record<string, [number, number]>, withBoss: boolean): Record<string, SceneState> {
   const states: Record<string, SceneState> = {};
-  if (withBoss) states.boss = { x: 300, y: 300, visible: true };
+  if (withBoss) {
+    states.boss = { x: 300, y: 300, visible: true };
+    states.target = { x: 300, y: 300, visible: true };
+  }
   for (const [id, [x, y]] of Object.entries(positions)) states[id] = { x, y };
   return states;
 }
@@ -36,13 +39,16 @@ export function createStarterScene(): Scene {
   for (const id of ids) transitions[id] = { mode: "linear" };
   return {
     version: SCENE_VERSION,
-    title: "未命名场景",
+    title: "双组换位（示例数据）",
     arena: { width: 600, height: 600 },
     objects: [
       { id: "boss", kind: "shape", shape: "circle", radius: 85, tone: "danger", layer: 1 },
+      { id: "target", kind: "actor", role: "boss", size: 28 },
       ...ids.map((id) => ({
         id,
         kind: "actor" as const,
+        label: id,
+        size: 20,
         role: id.startsWith("MT") || id.startsWith("ST") ? "tank" : id.startsWith("H") ? "healer" : "dps",
         tone: id.startsWith("ST") || id === "D2" || id === "D4" || id === "H2" ? ("team-b" as const) : ("team-a" as const),
       })),

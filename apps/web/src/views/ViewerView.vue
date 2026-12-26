@@ -5,6 +5,7 @@ import { validateScene } from "@xivstrat/diagram-core";
 import { readScene } from "@xivstrat/diagram-editor";
 import { ApiError, getScene, getVersion, type SceneView } from "../api";
 import PlayerPanel from "../components/PlayerPanel.vue";
+import UiIcon from "../components/UiIcon.vue";
 import { connectRoom, readMembers, setLocalAwareness, type MemberInfo, type RoomConnection } from "../realtime";
 import { getName } from "../storage";
 
@@ -14,17 +15,19 @@ const scene = ref<Scene | null>(null);
 const version = ref<number | null>(null);
 const error = ref("");
 const connection = ref<"connecting" | "connected" | "closed">("connecting");
-const synced = ref(props.version === undefined);
+const synced = ref(false);
 const invalidIssues = ref<Issue[]>([]);
 const members = ref<MemberInfo[]>([]);
 const copied = ref("");
 const usingPolling = ref(false);
-const pageUrl = computed(() => window.location.href);
+const player = ref<InstanceType<typeof PlayerPanel> | null>(null);
+const currentStepIndex = computed(() => player.value?.activeStepIndex ?? -1);
+const currentStep = computed(() => scene.value?.steps?.[currentStepIndex.value]);
 const fixedVersion = computed(() => props.version !== undefined);
 const liveStatus = computed(() => {
-  if (synced.value) return "实时预览中";
+  if (synced.value) return "实时同步";
   if (connection.value === "connected") return "正在同步场景…";
-  if (usingPolling.value) return "实时连接中断，已改用定时刷新";
+  if (usingPolling.value) return "实时连接中断，正在定时读取已校验版本";
   return "正在连接实时房间…";
 });
 
@@ -75,13 +78,13 @@ async function refreshVersion(): Promise<void> {
   }
 }
 
-/** 实时房间没连上或断线时，用 HTTP 定时拉取同一份服务端草稿作为兜底。 */
+/** 实时房间没连上或断线时，用 HTTP 定时拉取最近的已校验版本。 */
 async function pollScene(): Promise<void> {
   if (fixedVersion.value || polling || disposed) return;
   polling = true;
   try {
     const view = await getScene(props.id);
-    if (disposed || fixedVersion.value) return;
+    if (disposed || fixedVersion.value || synced.value) return;
     applyView(view);
     usingPolling.value = true;
   } catch {
@@ -93,7 +96,7 @@ async function pollScene(): Promise<void> {
 
 async function copyLink(): Promise<void> {
   try {
-    await navigator.clipboard.writeText(pageUrl.value);
+    await navigator.clipboard.writeText(window.location.origin + window.location.pathname);
     copied.value = "已复制链接";
   } catch {
     copied.value = "无法自动复制，请手动复制地址栏里的链接";
@@ -176,72 +179,122 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="page viewer">
-    <div v-if="error" class="card panel">
-      <h2>打不开这个场景</h2>
-      <p class="alert" style="margin-top: 10px;">{{ error }}</p>
+  <main v-if="error" class="page">
+    <div class="alert" role="alert">
+      <h2>无法打开场景</h2>
+      <p>{{ error }}</p>
     </div>
+  </main>
 
-    <template v-else>
-      <div class="card panel head">
-        <div class="grow">
-          <h1>{{ scene?.title || "站位图" }}</h1>
-          <div class="row" style="margin-top: 6px; gap: 8px;">
-            <template v-if="fixedVersion">
-              <span class="tag ok">固定版本 v{{ version ?? props.version }}</span>
-              <span class="muted">此版本不会随后续编辑变化</span>
-            </template>
-            <template v-else>
-              <span class="tag" :class="{ ok: synced, warn: !synced }">{{ liveStatus }}</span>
-              <span v-if="version !== null" class="tag">自动校验版本 v{{ version }}</span>
-              <span class="muted">实时预览 · 编辑者继续修改时画面会更新</span>
-            </template>
-          </div>
-        </div>
-        <div class="row">
-          <button class="btn small" type="button" @click="copyLink">复制链接</button>
-          <span v-if="copied" class="muted">{{ copied }}</span>
-        </div>
-      </div>
-
-      <div v-if="invalidIssues.length" class="alert" style="margin-bottom: 12px;">
-        当前协作草稿暂时未通过校验，画面保持在最近一次已校验版本：
+  <main v-else class="viewer">
+    <section class="playback">
+      <div v-if="invalidIssues.length" class="alert" role="alert">
+        草稿未通过校验，保留最近一次有效画面。
         <ul>
           <li v-for="(issue, index) in invalidIssues.slice(0, 4)" :key="index">{{ issue.message }}</li>
         </ul>
       </div>
+      <PlayerPanel ref="player" :scene="scene" />
+    </section>
 
-      <div class="layout">
-        <section class="card panel grow">
-          <PlayerPanel :scene="scene" />
-        </section>
-        <aside v-if="!fixedVersion" class="card panel members">
-          <h2>在线成员（{{ members.length }}）</h2>
-          <div v-if="members.length" class="member-list">
-            <div v-for="member in members" :key="member.clientId" class="member">
-              <span class="party-dot" :style="{ background: member.color }"></span>
-              <span class="grow">{{ member.name }}</span>
-              <span v-if="memberFrame(member)" class="muted">{{ memberFrame(member) }}</span>
-              <span class="tag" :class="{ ok: member.role === 'editor' }">{{ member.role === "editor" ? "编辑" : "观看" }}</span>
-            </div>
-          </div>
-          <p v-else class="muted" style="margin-top: 8px;">等待其他成员加入…</p>
-        </aside>
-      </div>
-    </template>
+    <aside class="info">
+      <header class="section summary">
+        <h1>{{ scene?.title || "站位图" }}</h1>
+        <div v-if="fixedVersion" class="status">
+          <UiIcon name="lock" :size="14" />固定版本 v{{ version ?? props.version }}
+        </div>
+        <div v-else class="status" role="status">
+          <span class="signal" :class="{ online: synced }"></span>
+          {{ liveStatus }}
+          <span v-if="version !== null">· 已校验 v{{ version }}</span>
+        </div>
+        <button class="btn" type="button" :disabled="!scene" @click="copyLink">
+          <UiIcon name="link" />复制{{ fixedVersion ? "版本" : "预览" }}链接
+        </button>
+        <p v-if="copied" role="status" class="muted">{{ copied }}</p>
+      </header>
+
+      <section v-if="currentStep" class="section step-note">
+        <div class="step-meta">
+          <span>步骤 {{ currentStepIndex + 1 }} / {{ scene?.steps?.length }}</span>
+          <span class="mono">{{ currentStep.atMs / 1000 }}s</span>
+        </div>
+        <h2>{{ currentStep.title }}</h2>
+        <p v-if="currentStep.description" class="description">{{ currentStep.description }}</p>
+      </section>
+
+      <section v-if="!fixedVersion" class="section members">
+        <h2><UiIcon name="users" />在线成员 <span class="muted">{{ members.length }}</span></h2>
+        <div v-for="member in members" :key="member.clientId" class="member">
+          <span class="party-dot" :style="{ background: member.color }"></span>
+          <span class="grow">{{ member.name }}</span>
+          <span v-if="memberFrame(member)" class="muted">{{ memberFrame(member) }}</span>
+          <span class="member-role" :class="{ editor: member.role === 'editor' }">
+            {{ member.role === "editor" ? "编辑" : "观看" }}
+          </span>
+        </div>
+        <p v-if="!members.length" class="muted">暂无在线成员</p>
+      </section>
+
+      <footer class="section shortcuts">
+        <span><kbd>空格</kbd>播放或暂停</span>
+        <span><kbd>←</kbd><kbd>→</kbd>切换步骤</span>
+      </footer>
+    </aside>
   </main>
 </template>
 
 <style scoped>
-.viewer { display: flex; flex-direction: column; gap: 14px; }
-.panel { padding: 18px 20px; }
-.head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 14px; align-items: start; }
-.members { position: sticky; top: 68px; }
-.member-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-.member { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-@media (max-width: 900px) {
-  .layout { grid-template-columns: 1fr; }
-  .members { position: static; }
+.viewer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(270px, 22vw, 350px);
+  grid-template-rows: minmax(0, 1fr);
+  height: calc(100dvh - 52px);
+  min-height: 360px;
+}
+.playback, .info { display: flex; flex-direction: column; min-width: 0; }
+.playback .alert { margin: 10px; max-height: 25%; overflow: auto; }
+.info {
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.section { padding: 20px; }
+.section + .section { border-top: 1px solid var(--border); }
+.summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.summary h1 { font-size: 19px; line-height: 1.4; }
+.summary .btn { margin-top: 6px; }
+.status, .member, .members h2 { display: flex; align-items: center; gap: 8px; }
+.status { flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+.signal { flex: 0 0 7px; height: 7px; background: var(--muted); border-radius: 50%; }
+.signal.online { background: var(--ok); }
+.step-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--accent-strong); margin-bottom: 9px; }
+.step-note h2 { font-size: 16px; line-height: 1.5; }
+.description { line-height: 1.8; white-space: pre-wrap; margin-top: 6px; }
+.members h2 { font-size: 14px; margin-bottom: 12px; }
+.member { min-height: 32px; }
+.member-role { font-size: 12px; color: var(--muted); }
+.member-role.editor { color: var(--accent-strong); }
+.shortcuts {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+kbd { margin-right: 4px; border: 1px solid var(--border); background: var(--surface-soft); padding: 2px 4px; font: inherit; border-radius: 4px; }
+@media (max-width: 820px) {
+  .viewer { display: flex; flex-direction: column; height: auto; }
+  .playback { height: clamp(310px, calc(100vw + 135px), max(310px, 100dvh - 52px)); }
+  .info { border-left: 0; border-top: 1px solid var(--border); }
+  .section { padding: 16px; }
+  .summary { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; }
+  .summary h1 { font-size: 16px; }
+  .summary .btn { margin: 0; grid-area: 1 / 2 / 3; align-self: center; }
+  .summary p { grid-column: 1 / -1; }
+  .shortcuts { display: none; }
 }
 </style>

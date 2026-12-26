@@ -2,8 +2,9 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { Issue, Scene } from "@xivstrat/diagram-core";
 import { validateScene } from "@xivstrat/diagram-core";
 import { createUndoManager, readScene, replaceScene } from "@xivstrat/diagram-editor";
-import type { UndoManager } from "yjs";
+import type { Doc, UndoManager } from "yjs";
 import { ApiError, getScene, verifyEditToken } from "../api";
+import { createLocalDraft, storeLocalDraft } from "../localDraft";
 import { parseHashToken } from "../navigation";
 import {
   connectRoom,
@@ -23,8 +24,10 @@ import {
 } from "../storage";
 
 export function useSceneRoom(id: string) {
+  const localMode = id === "";
+  const localStored = ref(false);
   const fatalError = ref("");
-  const loadingStage = ref("正在验证编辑链接…");
+  const loadingStage = ref(localMode ? "正在恢复本地草稿…" : "正在验证编辑链接…");
   const ready = ref(false);
   const connection = ref<"connecting" | "connected">("connecting");
   const synced = ref(false);
@@ -35,7 +38,7 @@ export function useSceneRoom(id: string) {
   const editToken = ref("");
   const manageToken = ref("");
   const members = ref<MemberInfo[]>([]);
-  const selfName = ref(getName());
+  const selfName = ref(localMode ? "" : getName());
   const copyNotice = ref("");
   const validatedVersion = ref<number | null>(null);
   const savedAt = ref("");
@@ -44,7 +47,8 @@ export function useSceneRoom(id: string) {
   const canRedo = ref(false);
   const structureBusy = ref(false);
 
-  const room = shallowRef<RoomConnection | null>(null);
+  const room = shallowRef<RoomConnection | ReturnType<typeof createLocalDraft> | null>(null);
+  let disposed = false;
   let undoManager: UndoManager | null = null;
   const origin = shallowRef<object>({ id: "local" });
   let copyTimer = 0;
@@ -82,6 +86,7 @@ export function useSceneRoom(id: string) {
     if (validation.ok) {
       scene.value = validation.scene;
       issues.value = [];
+      if (localMode) localStored.value = storeLocalDraft(validation.scene);
     } else {
       // 保留上一份有效场景用于继续显示和恢复，同时展示当前草稿的校验问题。
       issues.value = validation.issues;
@@ -94,6 +99,7 @@ export function useSceneRoom(id: string) {
   }
 
   async function refreshMeta(): Promise<void> {
+    if (localMode) return;
     try {
       const view = await getScene(id);
       validatedVersion.value = view.version;
@@ -120,7 +126,7 @@ export function useSceneRoom(id: string) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${id}-draft-${Date.now()}.json`;
+    link.download = `${id || "xivstrat"}-draft-${Date.now()}.json`;
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 3000);
@@ -135,7 +141,7 @@ export function useSceneRoom(id: string) {
 
   function refreshMembers(): void {
     const currentRoom = room.value;
-    if (!currentRoom) return;
+    if (!currentRoom?.provider) return;
     members.value = readMembers(currentRoom.provider, currentRoom.doc.clientID);
   }
 
@@ -159,25 +165,23 @@ export function useSceneRoom(id: string) {
     selfName.value = next;
     setName(next);
     const currentRoom = room.value;
-    if (currentRoom) setLocalAwareness(currentRoom.provider, { name: next, role: "editor" });
+    if (currentRoom?.provider) setLocalAwareness(currentRoom.provider, { name: next, role: "editor" });
   }
 
   /** 更新本机广播的协作状态（所在关键帧、选中对象、光标）。 */
   function updatePresence(patch: Partial<PresenceInfo>): void {
     const currentRoom = room.value;
-    if (!currentRoom) return;
+    if (!currentRoom?.provider) return;
     setLocalPresence(currentRoom.provider, patch);
   }
 
-  function copyText(text: string, label: string): void {
-    navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        copyNotice.value = `已复制${label}`;
-      })
-      .catch(() => {
-        copyNotice.value = `无法自动复制${label}，请手动选中内容复制`;
-      });
+  async function copyText(text: string, label: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      copyNotice.value = "已复制" + label;
+    } catch {
+      copyNotice.value = "无法自动复制，请手动选中内容复制";
+    }
     window.clearTimeout(copyTimer);
     copyTimer = window.setTimeout(() => (copyNotice.value = ""), 2500);
   }
@@ -186,7 +190,24 @@ export function useSceneRoom(id: string) {
     copyText(agentPrompt.value, "Agent 接入指令");
   }
 
+  function bindDocument(doc: Doc): void {
+    undoManager = createUndoManager(doc, origin.value);
+    undoManager.on("stack-item-added", refreshHistory);
+    undoManager.on("stack-item-popped", refreshHistory);
+    undoManager.on("stack-cleared", refreshHistory);
+    refreshHistory();
+    doc.on("update", applyDoc);
+  }
+
   onMounted(async () => {
+    if (localMode) {
+      room.value = createLocalDraft();
+      bindDocument(room.value.doc);
+      applyDoc();
+      ready.value = true;
+      return;
+    }
+
     const fromHash = parseHashToken(window.location.hash);
     editToken.value = fromHash || getEditToken(id) || "";
     if (fromHash) saveEditToken(id, fromHash);
@@ -201,6 +222,7 @@ export function useSceneRoom(id: string) {
     loadingStage.value = "正在验证编辑链接…";
     try {
       const result = await verifyEditToken(id, editToken.value);
+      if (disposed) return;
       if (!result.valid) {
         fatalError.value = "编辑令牌无效，或者已经被管理员轮换失效。请向管理员要最新的编辑链接。";
         return;
@@ -217,6 +239,7 @@ export function useSceneRoom(id: string) {
     loadingStage.value = "正在读取最近通过校验的场景…";
     try {
       const view = await getScene(id);
+      if (disposed) return;
       const valid = validateScene(view.scene);
       if (valid.ok) scene.value = valid.scene;
       validatedVersion.value = view.version;
@@ -229,11 +252,7 @@ export function useSceneRoom(id: string) {
     loadingStage.value = "正在连接实时房间…";
     room.value = connectRoom(id, editToken.value);
     origin.value = { id: `local-${Math.random().toString(36).slice(2)}` };
-    undoManager = createUndoManager(room.value.doc, origin.value);
-    undoManager.on("stack-item-added", refreshHistory);
-    undoManager.on("stack-item-popped", refreshHistory);
-    undoManager.on("stack-cleared", refreshHistory);
-    refreshHistory();
+    bindDocument(room.value.doc);
     setLocalAwareness(room.value.provider, { name: selfName.value, role: "editor" });
     refreshMembers();
     room.value.provider.awareness.on("change", refreshMembers);
@@ -255,7 +274,6 @@ export function useSceneRoom(id: string) {
         void refreshMeta();
       }
     });
-    room.value.doc.on("update", applyDoc);
     if (room.value.provider.synced) {
       synced.value = true;
       applyDoc();
@@ -267,11 +285,13 @@ export function useSceneRoom(id: string) {
   });
 
   onBeforeUnmount(() => {
+    disposed = true;
     window.clearTimeout(copyTimer);
     window.clearInterval(metaTimer);
     const currentRoom = room.value;
     if (currentRoom) {
-      currentRoom.provider.awareness.off("change", refreshMembers);
+      currentRoom.provider?.awareness.off("change", refreshMembers);
+      currentRoom.doc.off("update", applyDoc);
       currentRoom.destroy();
       room.value = null;
     }
@@ -279,6 +299,8 @@ export function useSceneRoom(id: string) {
   });
 
   return {
+    localMode,
+    localStored,
     fatalError,
     loadingStage,
     ready,
@@ -316,6 +338,7 @@ export function useSceneRoom(id: string) {
     refreshHistory,
     doUndo,
     doRedo,
+    stopCapturing: () => undoManager?.stopCapturing(),
     onNameChange,
     updatePresence,
     copyText,

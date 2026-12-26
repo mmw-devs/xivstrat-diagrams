@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" preserveAspectRatio="none" fill="none" stroke="#d5b38b">
+  <defs>
+    <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse">
+      <path d="M0 50V0H50" stroke-width="1.5" opacity=".23"/>
+    </pattern>
+    <g id="axis">
+      <path d="M300 55V545M55 300H545" stroke-dasharray="4 6" opacity=".46"/>
+      <path d="M300 71 294 53 300 56 306 53Z" fill="#dfbc91"/>
+    </g>
+    <g id="corner">
+      <path d="M12 68V12H68M18 47V18H47M12 78v8m66-74h8" opacity=".65"/>
+      <path d="M30 24 36 30 30 36 24 30Z" fill="#dfbc91"/>
+    </g>
+    <g id="quarter">
+      <use href="#corner"/>
+      <path d="M113 113 287 287" stroke-dasharray="5 6" opacity=".33"/>
+      <path d="M114 114l-13-4-8-17 17 8Z" fill="#d5b38b" opacity=".68"/>
+      <path d="M80 300a220 220 0 0 1 220-220" opacity=".38"/>
+      <path d="m300 40-5 5 5 5 5-5Z" fill="#ffdb9b"/>
+    </g>
+  </defs>
+  <path d="M0 0H600V600H0Z" fill="url(#grid)" stroke="none"/>
+  <path d="M150 0v600M450 0v600M0 150h600M0 450h600M300 0v600M0 300h600" opacity=".24"/>
+  <circle cx="300" cy="300" r="262" opacity=".62" stroke-width="1.5"/>
+  <circle cx="300" cy="300" r="253" opacity=".6" stroke-width="7" stroke-dasharray="1.25 12" pathLength="1590"/>
+  <circle cx="300" cy="300" r="246" opacity=".55"/>
+  <circle cx="300" cy="300" r="150" opacity=".35"/>
+  <circle cx="300" cy="300" r="100" opacity=".4"/>
+  <use href="#quarter"/><use href="#quarter" transform="rotate(90 300 300)"/>
+  <use href="#quarter" transform="rotate(180 300 300)"/><use href="#quarter" transform="rotate(270 300 300)"/>
+  <use href="#axis"/><use href="#axis" transform="rotate(90 300 300)"/>
+  <use href="#axis" transform="rotate(180 300 300)"/><use href="#axis" transform="rotate(270 300 300)"/>
+  <g text-anchor="middle" fill="#f3d7b0" stroke="none" font-family="Georgia,serif" font-size="17" font-weight="bold">
+    <text x="300" y="27">N</text><text x="300" y="585">S</text>
+    <text x="21" y="306">W</text><text x="579" y="306">E</text>
+  </g>
+</svg>

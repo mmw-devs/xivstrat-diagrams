@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { TONES } from "@xivstrat/diagram-core";
-import { ACTOR_ROLE_OPTIONS, actorRoleLabel, resolveActorIconUrls } from "../assets";
-import { TONE_LABELS, TONE_SWATCHES } from "../composables/editorLabels";
+import { ACTOR_ROLE_OPTIONS, resolveActorIconUrls } from "../assets";
+import { objectDisplay, objectKindLabel, TONE_LABELS, TONE_SWATCHES } from "../composables/editorLabels";
 import { useEditorContext } from "../composables/editorContext";
+import UiIcon from "./UiIcon.vue";
 import NumberStepper from "./NumberStepper.vue";
 
 const editor = useEditorContext();
@@ -16,7 +17,7 @@ const {
   isFirstKeyframe,
   activePose,
   activeExplicitState,
-  activeTransition,
+  path,
   transitionMode,
   canEditTransition,
   actorObject,
@@ -26,9 +27,8 @@ const {
   round1,
   patchSelected,
   removeSelectedObject,
-  pendingDelete,
-  confirmDelete,
-  cancelDelete,
+  duplicateSelectedObjects,
+  structureBusy,
   onLabelChange,
   onToneChange,
   onLayerChange,
@@ -48,6 +48,18 @@ const actorIcons = computed(() =>
   actorObject.value ? resolveActorIconUrls(actorObject.value.role) ?? [] : [],
 );
 
+function changeTransition(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  if (select.value === "via") {
+    select.value = transitionMode.value;
+    path.begin();
+    select.blur();
+    return;
+  }
+  path.finish();
+  onTransitionChange(event);
+}
+
 /** 复用按 Event 读取输入值的处理器：把步进组件回调的值包成带 target.value 的事件对象。 */
 function inputEvent(value: string): Event {
   return { target: { value } } as unknown as Event;
@@ -59,24 +71,28 @@ function inputEvent(value: string): Event {
     <p v-if="selectedObjectIds.length > 1" class="muted multi-hint">
       已选中 {{ selectedObjectIds.length }} 个对象，这里编辑主选中对象「{{ selectedObject.label ?? selectedObject.id }}」；画布拖动会同时移动全部选中对象。
     </p>
-    <div class="panel-head">
-      <h3>对象属性</h3>
-      <button class="btn small danger" type="button" :disabled="objects.length <= 1" @click="removeSelectedObject">删除对象</button>
-    </div>
-    <div v-if="pendingDelete?.kind === 'object'" class="alert confirm-bar">
-      <span>将删除对象「{{ pendingDelete.label }}」。删除属于结构操作，不进入本地撤销（Ctrl/Cmd+Z），删除后无法在编辑器内恢复。</span>
-      <div class="row confirm-actions">
-        <button class="btn small danger" type="button" @click="confirmDelete">确认删除</button>
-        <button class="btn small" type="button" @click="cancelDelete">取消</button>
+    <div class="object-head">
+      <img v-if="actorIcons.length" :src="actorIcons[0]" class="actor-preview-icon" alt="" />
+      <div class="grow">
+        <h3>{{ objectDisplay(selectedObject) }}</h3>
+        <span class="muted">{{ objectKindLabel(selectedObject) }}<template v-if="objectDisplay(selectedObject) !== selectedObject.id"> · {{ selectedObject.id }}</template></span>
       </div>
+      <button class="btn flat icon" title="复制所选对象" aria-label="复制所选对象" :disabled="structureBusy" @click="duplicateSelectedObjects"><UiIcon name="copy" :size="16" /></button>
+      <button class="btn flat icon" title="删除对象" aria-label="删除对象" :disabled="structureBusy || objects.length <= 1" @click="removeSelectedObject"><UiIcon name="trash" :size="16" /></button>
     </div>
+    <button class="btn route-action" :disabled="!!path.unavailable" :title="path.unavailable || '编辑主选对象的移动路径'"
+      @click="path.editing ? path.finish() : path.begin()">
+      <UiIcon name="route" :size="16" />
+      {{ path.editing ? '结束路径编辑' : '在画布编辑路径' }}
+      <span v-if="path.segment?.via.length">· {{ path.segment.via.length }} 个途经点</span>
+    </button>
     <label class="field">
-      显示名称（可选，最多 16 字）
+      显示名称
       <input class="input" maxlength="16" :value="selectedObject.label ?? ''" placeholder="留空不显示" @change="onLabelChange" />
     </label>
     <div class="field">
-      <span class="field-label">颜色语义</span>
-      <div class="tone-grid" role="radiogroup" aria-label="颜色语义">
+      <span class="field-label">颜色</span>
+      <div class="tone-grid" role="group" aria-label="颜色语义">
         <button
           type="button"
           class="tone-chip"
@@ -100,7 +116,7 @@ function inputEvent(value: string): Event {
       </div>
     </div>
     <label class="field">
-      层级（-999…999）
+      层级
       <NumberStepper
         :value="selectedObject.layer ?? ''"
         :min="-999"
@@ -112,18 +128,6 @@ function inputEvent(value: string): Event {
     </label>
 
     <template v-if="actorObject">
-      <div class="actor-preview">
-        <img
-          v-for="url in actorIcons"
-          :key="url"
-          class="actor-preview-icon"
-          :src="url"
-          :alt="actorRoleLabel(actorObject.role)"
-          draggable="false"
-        />
-        <span class="muted">{{ actorRoleLabel(actorObject.role) }}</span>
-        <span v-if="!actorIcons.length" class="muted">（这个角色没有内置图标）</span>
-      </div>
       <label class="field">
         角色
         <select class="input" :value="actorObject.role" @change="onRoleChange">
@@ -131,7 +135,7 @@ function inputEvent(value: string): Event {
         </select>
       </label>
       <label class="field">
-        尺寸（可选，大于 0）
+        尺寸
         <NumberStepper
           :value="actorObject.size ?? ''"
           :min="1"
@@ -152,7 +156,7 @@ function inputEvent(value: string): Event {
     <template v-if="shapeObject">
       <template v-if="shapeObject.shape === 'circle'">
         <label class="field">
-          半径（> 0）
+          半径
           <NumberStepper
             :value="shapeNumber('radius') ?? ''"
             :min="1"
@@ -236,14 +240,14 @@ function inputEvent(value: string): Event {
 
     <div v-if="selectedKeyframe && activePose" class="pose-box">
       <div class="panel-head">
-        <h3>当前帧姿态</h3>
+        <h3>位置与朝向</h3>
         <span class="muted">关键帧 {{ Math.round(selectedKeyframe.atMs) }} ms</span>
       </div>
       <div class="pose-grid">
         <label class="field">
-          x（0–{{ scene?.arena.width }}）
+          X 坐标
           <NumberStepper
-            :value="round1(activePose.x)"
+            :value="round1(path.editing && path.segment ? path.segment.end[0] : activePose.x)"
             :min="0"
             :max="scene?.arena.width"
             :step="1"
@@ -251,9 +255,9 @@ function inputEvent(value: string): Event {
           />
         </label>
         <label class="field">
-          y（0–{{ scene?.arena.height }}）
+          Y 坐标
           <NumberStepper
-            :value="round1(activePose.y)"
+            :value="round1(path.editing && path.segment ? path.segment.end[1] : activePose.y)"
             :min="0"
             :max="scene?.arena.height"
             :step="1"
@@ -270,42 +274,44 @@ function inputEvent(value: string): Event {
         </label>
         <label class="field-row" style="align-self: end; padding-bottom: 6px;">
           <input type="checkbox" :checked="activePose.visible" @change="onVisibleChange" />
-          <span>在这一帧显示</span>
+          <span>本帧可见</span>
         </label>
       </div>
 
       <label class="field">
-        从上一帧进入本帧的过渡
-        <select class="input" :value="transitionMode" :disabled="!canEditTransition" @change="onTransitionChange">
-          <option value="hold">hold（保持到上一帧结束，再跳到本帧）</option>
-          <option value="cut">cut（在帧边界瞬间切换）</option>
-          <option value="linear">linear（在上一帧到本帧之间匀速移动）</option>
-          <option v-if="activeTransition?.mode === 'via'" value="via">via（保留原有途经点；改成其他模式会丢失途经点）</option>
+        入场过渡
+        <select class="input" :value="transitionMode" :disabled="!canEditTransition" @change="changeTransition">
+          <option value="hold">保持至帧末（hold）</option>
+          <option value="cut">瞬间切换（cut）</option>
+          <option value="linear">匀速移动（linear）</option>
+          <option value="via" :disabled="!!path.unavailable">自定义路径（via）</option>
         </select>
       </label>
-      <p v-if="isFirstKeyframe" class="muted">第一帧没有“进入本帧”的过渡。</p>
-      <p v-else-if="!activeExplicitState" class="muted">这个对象在本帧没有独立姿态，沿用了上一帧。修改位置、朝向或显隐后会写入本帧，之后才能设置过渡。</p>
-      <p v-else class="muted">修改上述姿态会写在本帧上；对象在本帧没有独立姿态时，播放时沿用上一帧。</p>
+      <p v-if="isFirstKeyframe" class="muted">首帧没有入场过渡。绘制路径将编辑到下一帧的移动。</p>
+      <p v-else-if="!activeExplicitState" class="muted">当前沿用上一帧的位置，绘制路径时会自动补齐本帧坐标。</p>
+      <p v-else-if="transitionMode === 'via'" class="muted">切换到其他过渡会移除本段的途经点。</p>
     </div>
   </div>
 </template>
 
 <style scoped>
+.route-action { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); }
 .multi-hint { margin: 0 0 6px; font-size: 12px; }
-.confirm-bar { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
-.confirm-actions { gap: 6px; }
-.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.panel-head h2, .panel-head h3 { margin: 0; }
-.details-box, .pose-box { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
-.pose-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.field-label { font-size: 12px; color: var(--muted); }
-.tone-grid { display: flex; flex-wrap: wrap; gap: 4px; }
-.tone-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); padding: 2px 8px; font-size: 12px; cursor: pointer; color: inherit; }
-.tone-chip:hover { border-color: #9db4d6; }
-.tone-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.details-box, .pose-box { display: flex; flex-direction: column; gap: 12px; }
+.pose-box { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 4px; }
+.pose-grid, .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.panel-head { margin-bottom: 0; }
+.panel-head h3 { font-size: 14px; }
+.object-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.object-head h3, .object-head span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.object-head .btn:last-child:hover { color: var(--danger); background: var(--danger-soft); }
+.object-head .muted, .panel-head .muted { font-size: 12px; }
+.field-label { display: block; color: var(--muted); margin-bottom: 5px; font-size: 12px; }
+.tone-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; }
+.tone-chip { display: flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--border); border-radius: 5px; background: #fffef9; padding: 5px 0; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.tone-chip:hover { border-color: var(--accent-border); }
+.tone-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
 .tone-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
 .tone-dot.default-dot { border: 1px dashed #94a3b8; }
-.actor-preview { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-soft); }
-.actor-preview-icon { width: 34px; height: 34px; object-fit: contain; }
+.actor-preview-icon { width: 34px; height: 34px; object-fit: contain; margin-right: 4px; }
 </style>

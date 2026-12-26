@@ -78,7 +78,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
   onBeforeUnmount(() => window.clearTimeout(cursorTimer));
 
   const canDrag = computed(
-    () => !!selection.selectedKeyframe.value && room.synced.value && !room.structureBusy.value,
+    () => !!selection.selectedKeyframe.value && (room.localMode || room.synced.value) && !room.structureBusy.value,
   );
 
   function svgRect(): DOMRect | null {
@@ -191,8 +191,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
 
   function onCanvasPointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;
-    const current = room.scene.value;
-    if (!current || !room.synced.value || !selection.selectedKeyframe.value) return;
+    if (!canDrag.value) return;
     const point = pointerToArena(event);
     if (!point) return;
     const stage = event.currentTarget as HTMLElement;
@@ -246,7 +245,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
 
   function onCanvasPointerMove(event: PointerEvent): void {
     const point = pointerToArena(event);
-    if (point) broadcastCursor(point);
+    if (point && !room.localMode) broadcastCursor(point);
     if (!mode) return;
     if (!moved) {
       if (Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) < 3) return;
