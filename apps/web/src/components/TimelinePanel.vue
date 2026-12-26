@@ -9,6 +9,7 @@ defineEmits<{ preview: []; keyframes: [] }>();
 const editor = useEditorContext();
 const {
   scene,
+  path,
   sortedKeyframes,
   selectedKeyframeId,
   selectedKeyframe,
@@ -100,7 +101,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="timeline-card">
     <div class="timeline-head">
-      <button class="btn primary icon preview" type="button" title="从当前关键帧试播" aria-label="试播" @click="$emit('preview')">
+      <button class="btn primary icon preview" type="button" :title="path.previewStart !== undefined ? '从上一帧试播移动路径' : '从当前关键帧试播'" aria-label="试播" @click="$emit('preview')">
         <UiIcon name="play" :size="16" />
       </button>
       <span class="timer mono"><b>{{ formatMs(dragTime ?? selectedKeyframe?.atMs ?? 0) }}</b> / {{ formatMs(duration) }} s</span>

@@ -85,3 +85,116 @@ test("暂存数据无效或无法写入时仍可编辑，已有协作地址不�
   assert.ok(online.editor.fatalError.value);
   online.unmount();
 });
+
+test("绘制路径只修改选中对象，保留时间，逐次撤销与重做", async (t) => {
+  const storage = mockBrowser(t);
+  const source = createStarterScene();
+  source.keyframes[1]!.transitions!.MT = { mode: "linear", startAtMs: 100, endAtMs: 1600 };
+  storage.setItem("xivstrat:local-draft", JSON.stringify(source));
+  const { editor, unmount } = await mount();
+  const path = editor.path;
+  path.begin();
+  assert.equal(editor.selectedKeyframeId.value, "k1");
+  assert.equal(editor.canUndo.value, false);
+  assert.deepEqual(path.segment?.start, [300, 420]);
+  assert.deepEqual(path.segment?.end, [300, 180]);
+  assert.ok(path.commit([[150, 300]], [320, 200]));
+  assert.deepEqual(editor.activeTransition.value, {
+    mode: "via", via: [[150, 300]], startAtMs: 100, endAtMs: 1600,
+  });
+  assert.deepEqual(editor.selectedKeyframe.value?.transitions?.ST, { mode: "linear" });
+  assert.ok(path.commit([[100, 320], [150, 300]]));
+  path.remove(1);
+  assert.deepEqual(editor.activeTransition.value?.via, [[100, 320]]);
+  path.remove(0);
+  assert.deepEqual(editor.activeTransition.value, { mode: "linear", startAtMs: 100, endAtMs: 1600 });
+  editor.doUndo();
+  assert.deepEqual(editor.activeTransition.value?.via, [[100, 320]]);
+  editor.doUndo();
+  editor.doUndo();
+  assert.deepEqual(editor.activeTransition.value?.via, [[150, 300]]);
+  editor.doUndo();
+  assert.deepEqual(editor.scene.value, source);
+  editor.doRedo();
+  assert.deepEqual(path.segment?.end, [320, 200]);
+  assert.equal(editor.issues.value.length, 0);
+  unmount();
+});
+
+test("稀疏目标帧补齐与路径可整体撤销，拒绝非法点和过期手势", async (t) => {
+  const storage = mockBrowser(t);
+  const source = createStarterScene();
+  delete source.keyframes[1]!.states.boss;
+  storage.setItem("xivstrat:local-draft", JSON.stringify(source));
+  const { editor, unmount } = await mount();
+  editor.selectObject("boss");
+  const path = editor.path;
+  path.begin();
+  assert.ok(!editor.activeExplicitState.value);
+  const initial = path.signature;
+  assert.equal(path.commit([[NaN, 20]]), false);
+  assert.equal(path.commit([[601, 0]]), false);
+  assert.equal(path.commit(Array.from({ length: 17 }, () => [24, 12])), false);
+  assert.equal(editor.canUndo.value, false);
+  assert.ok(path.commit([[125, 175]]));
+  assert.deepEqual(editor.activeExplicitState.value, { x: 300, y: 300 });
+  assert.equal(path.commit([[70, 70]], undefined, initial), false);
+  assert.deepEqual(editor.activeTransition.value?.via, [[125, 175]]);
+  editor.doUndo();
+  assert.ok(!editor.activeExplicitState.value);
+  assert.equal(editor.activeTransition.value, null);
+  editor.selectKeyframe("k0");
+  assert.equal(path.editing, false);
+  assert.equal(path.commit([[10, 10]]), false);
+  unmount();
+});
+
+test("首帧无路径时不空写，选中对象变化和试播都不能误写过渡", async (t) => {
+  const storage = mockBrowser(t);
+  const source = createStarterScene();
+  source.keyframes.splice(1);
+  source.steps = [];
+  storage.setItem("xivstrat:local-draft", JSON.stringify(source));
+  const { editor, unmount } = await mount();
+  const path = editor.path;
+  path.begin();
+  assert.equal(path.editing, false);
+  assert.match(path.unavailable, /关键帧/);
+  await editor.addNewKeyframe();
+  path.begin();
+  assert.ok(path.editing);
+  editor.previewing.value = true;
+  assert.equal(path.commit([[300, 100]]), false);
+  editor.previewing.value = false;
+  editor.selectObject("ST");
+  assert.equal(path.editing, false);
+  assert.equal(path.commit([[300, 200]]), false);
+  editor.clearSelection();
+  assert.match(path.unavailable, /选择/);
+  unmount();
+});
+
+test("相邻瞬移不改变路径端点，微调受场地边界限制，属性切回直线保留移动时间", async (t) => {
+  const storage = mockBrowser(t);
+  const source = createStarterScene();
+  source.keyframes[1]!.transitions!.MT = { mode: "via", via: [[599, 1]], startAtMs: 150, endAtMs: 1320 };
+  source.keyframes.push({
+    id: "k2", atMs: 3000, states: { MT: { x: 270, y: 230 } }, transitions: { MT: { mode: "cut" } },
+  });
+  storage.setItem("xivstrat:local-draft", JSON.stringify(source));
+  const { editor, unmount } = await mount();
+  const path = editor.path;
+  path.begin();
+  assert.deepEqual(path.segment?.end, [300, 180]);
+  assert.equal(editor.activePose.value?.x, 270);
+  path.selected = 0;
+  path.nudge(10, -10);
+  assert.deepEqual(path.segment?.via, [[600, 0]]);
+  assert.equal(path.selected, 0);
+  assert.equal(path.commit([[600, 0]]), false);
+  path.finish();
+  editor.onTransitionChange({ target: { value: "linear" } } as unknown as Event);
+  assert.deepEqual(editor.activeTransition.value, { mode: "linear", startAtMs: 150, endAtMs: 1320 });
+  assert.deepEqual(editor.selectedKeyframe.value?.states.MT, { x: 300, y: 180 });
+  unmount();
+});

@@ -185,9 +185,10 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
         <p v-if="localMode">本地草稿只在当前标签页暂存。关闭前请导出 JSON，或创建协作场景保存到服务器。</p>
         <p v-else>修改会实时同步。仅分享只读链接即可让队友观看。编辑链接允许修改，管理链接可轮换编辑凭证或删除场景。</p>
         <p>拖动素材到场地，或点击素材放到中心。点选对象可修改属性，拖动空白处可框选。添加关键帧后移动对象，在属性中设置进入该帧的过渡。</p>
+        <p>选中对象后点击「绘制路径」。点空白追加途经点，点线段插入，拖动编号点或终点可调整路线。切到「手绘」按住拖动，松手会重画整段。每次修改都可撤销。</p>
         <p>步骤控制讲解顺序。编辑时点击步骤会选择最近的关键帧，试播时则跳到步骤的准确时间。</p>
         <hr />
-        <div v-for="[keys, action] in [['Shift + 点击','加选或取消选择'],['方向键','微调位置，按住 Shift 移动 10 单位'],['Ctrl / ⌘ + D','复制所选对象'],['Delete','删除主选对象'],['Ctrl / ⌘ + Z','撤销属性或位置修改'],['Ctrl / ⌘ + Shift + Z','重做'],['Esc','取消确认或清空选区']]" :key="keys" class="row">
+        <div v-for="[keys, action] in [['Shift + 点击','加选或取消选择'],['方向键','微调位置，按住 Shift 移动 10 单位'],['Ctrl / ⌘ + D','复制所选对象'],['Delete','删除选中途经点或主选对象'],['Ctrl / ⌘ + Z','撤销属性、位置或路径修改'],['Ctrl / ⌘ + Shift + Z','重做'],['Esc','退出路径编辑、取消确认或清空选区']]" :key="keys" class="row">
           <span class="grow">{{ action }}</span><kbd>{{ keys }}</kbd>
         </div>
       </template>

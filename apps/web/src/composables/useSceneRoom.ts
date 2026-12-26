@@ -338,6 +338,7 @@ export function useSceneRoom(id: string) {
     refreshHistory,
     doUndo,
     doRedo,
+    stopCapturing: () => undoManager?.stopCapturing(),
     onNameChange,
     updatePresence,
     copyText,

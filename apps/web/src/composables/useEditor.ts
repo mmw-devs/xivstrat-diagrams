@@ -3,6 +3,7 @@ import { useSceneRoom } from "./useSceneRoom";
 import { useEditorSelection } from "./useEditorSelection";
 import { useEditorActions } from "./useEditorActions";
 import { useCanvasDrag } from "./useCanvasDrag";
+import { usePathEditor } from "./usePathEditor";
 import { round1 } from "./utils";
 
 export function useEditor(id: string) {
@@ -11,6 +12,7 @@ export function useEditor(id: string) {
   const actions = useEditorActions(id, room, selection);
   const drag = useCanvasDrag(room, selection);
   const previewing = ref(false);
+  const path = usePathEditor(room, selection, previewing);
 
   // 在线协作只广播当前所在关键帧和选中的对象，不广播播放进度。
   watch(
@@ -41,7 +43,10 @@ export function useEditor(id: string) {
     const key = event.key.toLowerCase();
 
     if (event.key === "Escape") {
-      if (actions.pendingDelete.value) {
+      if (path.editing) {
+        path.finish();
+        event.preventDefault();
+      } else if (actions.pendingDelete.value) {
         actions.cancelDelete();
         event.preventDefault();
       } else if (actions.objectAddOpen.value) {
@@ -62,6 +67,19 @@ export function useEditor(id: string) {
     }
 
     if (!room.scene.value) return;
+
+    if (path.editing) {
+      if (mod || event.altKey) return;
+      const step = event.shiftKey ? 10 : 1;
+      if (event.key === "Delete" || event.key === "Backspace") path.remove();
+      else if (event.key === "ArrowLeft") path.nudge(-step, 0);
+      else if (event.key === "ArrowRight") path.nudge(step, 0);
+      else if (event.key === "ArrowUp") path.nudge(0, -step);
+      else if (event.key === "ArrowDown") path.nudge(0, step);
+      else return;
+      event.preventDefault();
+      return;
+    }
 
     if (mod && key === "d") {
       event.preventDefault();
@@ -104,6 +122,7 @@ export function useEditor(id: string) {
     ...actions,
     ...drag,
     previewing,
+    path,
     round1,
   };
 }

@@ -17,7 +17,7 @@ const {
   isFirstKeyframe,
   activePose,
   activeExplicitState,
-  activeTransition,
+  path,
   transitionMode,
   canEditTransition,
   actorObject,
@@ -48,6 +48,18 @@ const actorIcons = computed(() =>
   actorObject.value ? resolveActorIconUrls(actorObject.value.role) ?? [] : [],
 );
 
+function changeTransition(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  if (select.value === "via") {
+    select.value = transitionMode.value;
+    path.begin();
+    select.blur();
+    return;
+  }
+  path.finish();
+  onTransitionChange(event);
+}
+
 /** 复用按 Event 读取输入值的处理器：把步进组件回调的值包成带 target.value 的事件对象。 */
 function inputEvent(value: string): Event {
   return { target: { value } } as unknown as Event;
@@ -68,6 +80,12 @@ function inputEvent(value: string): Event {
       <button class="btn flat icon" title="复制所选对象" aria-label="复制所选对象" :disabled="structureBusy" @click="duplicateSelectedObjects"><UiIcon name="copy" :size="16" /></button>
       <button class="btn flat icon" title="删除对象" aria-label="删除对象" :disabled="structureBusy || objects.length <= 1" @click="removeSelectedObject"><UiIcon name="trash" :size="16" /></button>
     </div>
+    <button class="btn route-action" :disabled="!!path.unavailable" :title="path.unavailable || '编辑主选对象的移动路径'"
+      @click="path.editing ? path.finish() : path.begin()">
+      <UiIcon name="route" :size="16" />
+      {{ path.editing ? '结束路径编辑' : '在画布编辑路径' }}
+      <span v-if="path.segment?.via.length">· {{ path.segment.via.length }} 个途经点</span>
+    </button>
     <label class="field">
       显示名称
       <input class="input" maxlength="16" :value="selectedObject.label ?? ''" placeholder="留空不显示" @change="onLabelChange" />
@@ -229,7 +247,7 @@ function inputEvent(value: string): Event {
         <label class="field">
           X 坐标
           <NumberStepper
-            :value="round1(activePose.x)"
+            :value="round1(path.editing && path.segment ? path.segment.end[0] : activePose.x)"
             :min="0"
             :max="scene?.arena.width"
             :step="1"
@@ -239,7 +257,7 @@ function inputEvent(value: string): Event {
         <label class="field">
           Y 坐标
           <NumberStepper
-            :value="round1(activePose.y)"
+            :value="round1(path.editing && path.segment ? path.segment.end[1] : activePose.y)"
             :min="0"
             :max="scene?.arena.height"
             :step="1"
@@ -262,21 +280,22 @@ function inputEvent(value: string): Event {
 
       <label class="field">
         入场过渡
-        <select class="input" :value="transitionMode" :disabled="!canEditTransition" @change="onTransitionChange">
+        <select class="input" :value="transitionMode" :disabled="!canEditTransition" @change="changeTransition">
           <option value="hold">保持至帧末（hold）</option>
           <option value="cut">瞬间切换（cut）</option>
           <option value="linear">匀速移动（linear）</option>
-          <option v-if="activeTransition?.mode === 'via'" value="via">via（保留原有途经点；改成其他模式会丢失途经点）</option>
+          <option value="via" :disabled="!!path.unavailable">自定义路径（via）</option>
         </select>
       </label>
-      <p v-if="isFirstKeyframe" class="muted">首帧没有入场过渡。</p>
-      <p v-else-if="!activeExplicitState" class="muted">这个对象在本帧没有独立姿态，沿用了上一帧。修改位置、朝向或显隐后会写入本帧，之后才能设置过渡。</p>
-      <p v-else class="muted">修改上述姿态会写在本帧上；对象在本帧没有独立姿态时，播放时沿用上一帧。</p>
+      <p v-if="isFirstKeyframe" class="muted">首帧没有入场过渡。绘制路径将编辑到下一帧的移动。</p>
+      <p v-else-if="!activeExplicitState" class="muted">当前沿用上一帧的位置，绘制路径时会自动补齐本帧坐标。</p>
+      <p v-else-if="transitionMode === 'via'" class="muted">切换到其他过渡会移除本段的途经点。</p>
     </div>
   </div>
 </template>
 
 <style scoped>
+.route-action { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); }
 .multi-hint { margin: 0 0 6px; font-size: 12px; }
 .details-box, .pose-box { display: flex; flex-direction: column; gap: 12px; }
 .pose-box { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 4px; }

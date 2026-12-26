@@ -22,6 +22,7 @@ import {
 import { applyStructure, type StructureOp } from "../api";
 import type { SceneRoom } from "./useSceneRoom";
 import type { EditorSelection } from "./useEditorSelection";
+import { movementTransition } from "../pathGeometry";
 import { objectDisplay } from "./editorLabels";
 import { clamp, round1 } from "./utils";
 
@@ -534,7 +535,9 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     const value = select.value;
     if (value === "via") return;
-    const transition: Transition = { mode: value as "hold" | "cut" | "linear" };
+    const transition: Transition = value === "linear"
+      ? movementTransition([], activeTransition.value)
+      : { mode: value as "hold" | "cut" };
     if (setTransition(data.doc, k.id, objectId, transition, { origin: origin.value })) uiError.value = "";
   }
 

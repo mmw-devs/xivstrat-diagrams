@@ -53,7 +53,13 @@ watch(pendingDelete, (pending) => {
 watch(selectedObjectId, (id) => {
   if (id && active.value !== "canvas" && !window.matchMedia("(max-width: 920px)").matches) active.value = "props";
 });
-watch(active, () => inspector.value?.scrollTo(0, 0));
+watch(active, (tab) => {
+  inspector.value?.scrollTo(0, 0);
+  if (tab !== "canvas" && window.matchMedia("(max-width: 920px)").matches) editor.path.finish();
+});
+watch(() => editor.path.editing, (editing) => {
+  if (editing) active.value = "canvas";
+});
 </script>
 
 <template>
