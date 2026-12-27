@@ -4,8 +4,9 @@ import type { Point } from "@xivstrat/diagram-core";
 import { useEditorContext } from "../composables/editorContext";
 import { clamp, round1 } from "../composables/utils";
 import { MAX_WAYPOINTS, simplifyStroke } from "../pathGeometry";
+import { snapPoint, snapStroke } from "../gridSnap";
 
-const { path, scene, uiError } = useEditorContext();
+const { path, scene, uiError, shouldSnap } = useEditorContext();
 const arena = computed(() => scene.value!.arena);
 const layer = ref<HTMLElement>();
 const preview = shallowRef<{ via: Point[]; end: Point }>();
@@ -72,18 +73,38 @@ function begin(event: PointerEvent) {
   event.preventDefault();
 }
 
+function pointAt(event: PointerEvent, drag: Gesture): Point {
+  const point = locate(event, drag.rect, drag.offset);
+  return shouldSnap(event) ? snapPoint(point, arena.value) : point;
+}
+
 function move(event: PointerEvent) {
   const drag = gesture;
   const route = path.segment;
   if (!drag || drag.pointer !== event.pointerId || !route) return;
   if (!drag.moved && Math.hypot(event.clientX - drag.down[0], event.clientY - drag.down[1]) < 3) return;
-  const point = locate(event, drag.rect, drag.offset);
   drag.moved = true;
   if (drag.mode === "draw") {
-    if (pixelDistance(drag.stroke[drag.stroke.length - 1], point, drag.rect) >= 2) drag.stroke.push(point);
-    preview.value = { via: drag.stroke.slice(1), end: point };
+    const point = locate(event, drag.rect);
+    const stroke = drag.stroke;
+    if (pixelDistance(stroke[stroke.length - 1], point, drag.rect) >= 2) stroke.push(point);
+    const snap = shouldSnap(event);
+    if (!snap && event.type !== "pointerup") {
+      preview.value = { via: stroke.slice(1), end: point };
+      return;
+    }
+    // 保留原始采样，切换 Alt 时仍能恢复自由笔迹。开启网格时预览和提交沿用同一条折线。
+    const target = !snap && pixelDistance(point, route.end, drag.rect) <= 14 ? route.end : point;
+    const tolerance = arena.value.width / drag.rect.width * 4;
+    let count = stroke.length;
+    while (count > 1 && pixelDistance(stroke[count - 1], target, drag.rect) < 12) count--;
+    const bends = simplifyStroke([...stroke.slice(0, count), target], tolerance);
+    preview.value = snap
+      ? snapStroke([route.start, ...bends, target], arena.value)
+      : { via: bends, end: target };
     return;
   }
+  const point = pointAt(event, drag);
   const next = route.via.slice();
   if (drag.mode === "move") next[drag.index] = point;
   if (drag.mode === "add") next.splice(drag.index, 0, point);
@@ -106,22 +127,20 @@ function finish(event: PointerEvent) {
   const final = preview.value;
   cancel();
   if (drag.mode === "draw") {
-    const point = locate(event, drag.rect);
-    if (!drag.moved) return;
-    const target = pixelDistance(point, route.end, drag.rect) <= 14 ? route.end : point;
-    const tolerance = arena.value.width / drag.rect.width * 4;
-    // 吸附时移除终点附近的抖动，避免最后一小段折返。
-    while (drag.stroke.length > 1 && pixelDistance(drag.stroke[drag.stroke.length - 1], target, drag.rect) < 12) {
-      drag.stroke.pop();
-    }
-    const bends = simplifyStroke([...drag.stroke, target], tolerance);
-    path.commit(bends, target, drag.signature);
+    if (!final) return;
+    path.commit(final.via, final.end, drag.signature);
     path.tool = "points";
     return;
   }
   if (!drag.moved && drag.mode !== "add") return;
   const bends = final?.via ?? route.via.slice();
-  if (!final) bends.splice(drag.index, 0, locate(event, drag.rect));
+  if (!final) bends.splice(drag.index, 0, pointAt(event, drag));
+  if (drag.mode === "add" && shouldSnap(event)) {
+    const [x, y] = bends[drag.index];
+    const before = bends[drag.index - 1] ?? route.start;
+    const after = bends[drag.index + 1] ?? route.end;
+    if ([before, after].some(([a, b]) => x === a && y === b)) return;
+  }
   if (path.commit(bends, final?.end, drag.signature) && drag.mode !== "end") path.selected = drag.index;
 }
 
