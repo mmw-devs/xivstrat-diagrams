@@ -1,0 +1,274 @@
+{
+  "version": "diagram/0.2",
+  "title": "M5S P2 激热跳舞街 聚光灯（顺时针）",
+  "arena": {
+    "width": 400,
+    "height": 400,
+    "metersPerUnit": 0.1
+  },
+  "objects": [
+    {
+      "id": "wm1",
+      "kind": "actor",
+      "role": "waymark-1"
+    },
+    {
+      "id": "wm2",
+      "kind": "actor",
+      "role": "waymark-2"
+    },
+    {
+      "id": "wm3",
+      "kind": "actor",
+      "role": "waymark-3"
+    },
+    {
+      "id": "wm4",
+      "kind": "actor",
+      "role": "waymark-4"
+    },
+    {
+      "id": "wmA",
+      "kind": "actor",
+      "role": "waymark-a"
+    },
+    {
+      "id": "wmB",
+      "kind": "actor",
+      "role": "waymark-b"
+    },
+    {
+      "id": "wmC",
+      "kind": "actor",
+      "role": "waymark-c"
+    },
+    {
+      "id": "wmD",
+      "kind": "actor",
+      "role": "waymark-d"
+    },
+    {
+      "id": "L1",
+      "kind": "shape",
+      "shape": "circle",
+      "radius": 25,
+      "tone": "warning",
+      "layer": 1
+    },
+    {
+      "id": "L2",
+      "kind": "shape",
+      "shape": "circle",
+      "radius": 25,
+      "tone": "warning",
+      "layer": 1
+    },
+    {
+      "id": "L3",
+      "kind": "shape",
+      "shape": "circle",
+      "radius": 25,
+      "tone": "warning",
+      "layer": 1
+    },
+    {
+      "id": "L4",
+      "kind": "shape",
+      "shape": "circle",
+      "radius": 25,
+      "tone": "warning",
+      "layer": 1
+    }
+  ],
+  "keyframes": [
+    {
+      "id": "t0",
+      "atMs": 0,
+      "states": {
+        "L1": {
+          "x": 50,
+          "y": 50
+        },
+        "L2": {
+          "x": 350,
+          "y": 350
+        },
+        "L3": {
+          "x": 50,
+          "y": 350
+        },
+        "L4": {
+          "x": 350,
+          "y": 50
+        },
+        "wm1": {
+          "x": 75,
+          "y": 75
+        },
+        "wm2": {
+          "x": 325,
+          "y": 75
+        },
+        "wm3": {
+          "x": 325,
+          "y": 325
+        },
+        "wm4": {
+          "x": 75,
+          "y": 325
+        },
+        "wmA": {
+          "x": 200,
+          "y": 100
+        },
+        "wmB": {
+          "x": 300,
+          "y": 200
+        },
+        "wmC": {
+          "x": 200,
+          "y": 300
+        },
+        "wmD": {
+          "x": 100,
+          "y": 200
+        }
+      }
+    },
+    {
+      "id": "t5",
+      "atMs": 5000,
+      "states": {
+        "L1": {
+          "x": 200,
+          "y": 50
+        },
+        "L2": {
+          "x": 200,
+          "y": 350
+        },
+        "L3": {
+          "x": 50,
+          "y": 200
+        },
+        "L4": {
+          "x": 350,
+          "y": 200
+        }
+      },
+      "transitions": {
+        "L1": {
+          "mode": "linear"
+        },
+        "L2": {
+          "mode": "linear"
+        },
+        "L3": {
+          "mode": "linear"
+        },
+        "L4": {
+          "mode": "linear"
+        }
+      }
+    },
+    {
+      "id": "t10",
+      "atMs": 10000,
+      "states": {
+        "L1": {
+          "x": 200,
+          "y": 50
+        },
+        "L2": {
+          "x": 200,
+          "y": 350
+        },
+        "L3": {
+          "x": 50,
+          "y": 200
+        },
+        "L4": {
+          "x": 350,
+          "y": 200
+        }
+      }
+    },
+    {
+      "id": "t15",
+      "atMs": 15000,
+      "states": {
+        "L1": {
+          "x": 350,
+          "y": 50
+        },
+        "L2": {
+          "x": 50,
+          "y": 350
+        },
+        "L3": {
+          "x": 50,
+          "y": 50
+        },
+        "L4": {
+          "x": 350,
+          "y": 350
+        }
+      },
+      "transitions": {
+        "L1": {
+          "mode": "linear"
+        },
+        "L2": {
+          "mode": "linear"
+        },
+        "L3": {
+          "mode": "linear"
+        },
+        "L4": {
+          "mode": "linear"
+        }
+      }
+    },
+    {
+      "id": "t20",
+      "atMs": 20000,
+      "states": {
+        "L1": {
+          "x": 350,
+          "y": 50
+        },
+        "L2": {
+          "x": 50,
+          "y": 350
+        },
+        "L3": {
+          "x": 50,
+          "y": 50
+        },
+        "L4": {
+          "x": 350,
+          "y": 350
+        }
+      }
+    }
+  ],
+  "steps": [
+    {
+      "id": "corner",
+      "title": "聚光灯在四角",
+      "atMs": 0
+    },
+    {
+      "id": "cardinal",
+      "title": "移动到四正点",
+      "description": "5 秒内匀速移动并停留",
+      "atMs": 5000
+    },
+    {
+      "id": "corner2",
+      "title": "再移动到四角",
+      "description": "顺时针前进 90°",
+      "atMs": 15000
+    }
+  ]
+}

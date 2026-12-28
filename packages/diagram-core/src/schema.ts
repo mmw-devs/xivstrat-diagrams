@@ -15,10 +15,21 @@ const materialRoleKeys: string[] = allAssets
 
 export const MATERIAL_ROLE_KEYS: readonly string[] = materialRoleKeys;
 
+/**
+ * 素材仓库 indicator 类别里的场地标点（`waymark-a`…`waymark-d`、`waymark-1`…`waymark-4`）。
+ * actor.role 直接存内容键，图标由宿主按 `indicator:<内容键>` 解析。
+ */
+const waymarkRoleKeys: string[] = allAssets
+  .filter((asset) => asset.kind === "indicator" && asset.key.startsWith("waymark-"))
+  .map((asset) => asset.key);
+
+export const WAYMARK_ROLE_KEYS: readonly string[] = waymarkRoleKeys;
+
 /** actor.role 的完整取值：素材库角色键，加上尚未进入素材库的标点与标记。 */
 export const ACTOR_ROLES: [string, ...string[]] = [
   materialRoleKeys[0] ?? "any",
   ...materialRoleKeys.slice(1),
+  ...waymarkRoleKeys,
   "waymark",
   "marker",
 ];
