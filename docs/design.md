@@ -36,7 +36,7 @@
 
 四种 `kind`：
 
-- `actor`：`role` 的取值来自素材仓库 `role` 类别中单图标的记录（`tank`、`healer`、`dps`、`melee`、`ranged`、`magic`、`ranged-magic`、`any`、`all`、`boss`、`enemy-level1`），再加上尚未进入素材库的 `waymark` / `marker`；双职能组合（如 `tank-dps`）不代表单个 actor 的单一职能，不接入。角色值对应注册表规范引用 `role:<内容键>`。`label` 可选，只有显式写了才会显示，不再用 `id` 兜底；`size` 可选，控制图标或回退图形的尺寸（缺省玩家类 13、`boss` / `enemy-level1` 22、`waymark` 12）。
+- `actor`：`role` 的取值来自素材仓库 `role` 类别中单图标的记录（`tank`、`healer`、`dps`、`melee`、`ranged`、`magic`、`ranged-magic`、`any`、`all`、`boss`、`enemy-level1`），再加上素材仓库 `indicator` 类别中的场地标点（`waymark-a`…`waymark-d`、`waymark-1`…`waymark-4`，对应规范引用 `indicator:<内容键>`），以及尚未进入素材库的 `waymark`（通用菱形标点，保留兼容）/ `marker`；双职能组合（如 `tank-dps`）不代表单个 actor 的单一职能，不接入。角色值对应注册表规范引用 `role:<内容键>`。`label` 可选，只有显式写了才会显示，不再用 `id` 兜底；`size` 可选，控制图标或回退图形的尺寸（缺省玩家类 13、`boss` / `enemy-level1` 22、各类 `waymark` 12）。
 - `label`：固定文字 `text`。
 - `shape`：`shape` 为 `circle`（`radius`）、`ring`（`innerRadius < outerRadius`）、`sector`（`radius`、`angle`）、`line`（`length`、`width`、可选 `arrow`）。
 - 所有对象可选 `label`、`tone`、`layer`。`layer` 越小越先画；不写时图形是 0、角色是 20、文字是 30，同层按定义顺序。

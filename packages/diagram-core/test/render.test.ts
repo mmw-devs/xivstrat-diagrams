@@ -200,3 +200,25 @@ test("渲染：角色图标按回调返回的地址绘制并带可选标签", ()
   assert.doesNotMatch(fallback, /data-id="tank">.*>tank</);
   assert.match(fallback, /data-id="boss"><circle cx="150" cy="50" r="22"/);
 });
+
+test("素材库场地标点角色可通过校验，渲染图标，无图标时回退为菱形", async () => {
+  const { WAYMARK_ROLE_KEYS, validateScene, renderSceneSvg } = await import("../src/index.ts");
+  assert.deepEqual(
+    [...WAYMARK_ROLE_KEYS].sort(),
+    ["waymark-1", "waymark-2", "waymark-3", "waymark-4", "waymark-a", "waymark-b", "waymark-c", "waymark-d"],
+  );
+  const scene = {
+    version: "diagram/0.2",
+    arena: { width: 100, height: 100 },
+    objects: [{ id: "wmA", kind: "actor", role: "waymark-a" }],
+    keyframes: [{ id: "k0", atMs: 0, states: { wmA: { x: 50, y: 50 } } }],
+  };
+  const result = validateScene(scene);
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  const withIcon = renderSceneSvg(result.scene, 0, {
+    roleIconUrls: (role) => (role === "waymark-a" ? ["https://example.test/a.webp"] : []),
+  });
+  assert.match(withIcon, /<image href="https:\/\/example.test\/a.webp"[^>]*width="24"/);
+  assert.match(renderSceneSvg(result.scene, 0), /data-id="wmA"><polygon/);
+});
