@@ -22,7 +22,7 @@
     "start": "npm run start -w @xivstrat/server",
     "start:server": "npm run start -w @xivstrat/server",
     "preview": "npm run preview -w @xivstrat/playground",
-    "test": "node --import tsx --test packages/diagram-core/test/*.test.ts packages/diagram-editor/test/*.test.ts apps/server/test/*.test.ts",
+    "test": "node --import tsx --test packages/diagram-core/test/*.test.ts packages/diagram-editor/test/*.test.ts apps/server/test/*.test.ts apps/web/test/*.test.ts",
     "typecheck": "tsc -p packages/diagram-core/tsconfig.json --noEmit && tsc -p packages/diagram-editor/tsconfig.json --noEmit && vue-tsc -p apps/playground/tsconfig.json --noEmit && vue-tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/server/tsconfig.json --noEmit",
     "check": "npm run typecheck && npm test && npm run build"
   },

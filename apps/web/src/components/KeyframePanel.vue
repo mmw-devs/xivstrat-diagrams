@@ -14,9 +14,7 @@ const {
   addNewKeyframe,
   removeCurrentKeyframe,
   onKeyframeTimeChange,
-  pendingDelete,
-  confirmDelete,
-  cancelDelete,
+
 } = editor;
 
 function inputEvent(value: string): Event {
@@ -30,13 +28,6 @@ function inputEvent(value: string): Event {
       <button class="btn small" type="button" :disabled="structureBusy" @click="addNewKeyframe">+ 关键帧</button>
       <button class="btn small danger" type="button" :disabled="structureBusy || isFirstKeyframe || sortedKeyframes.length <= 1" @click="removeCurrentKeyframe">删除</button>
     </template>
-    <div v-if="pendingDelete?.kind === 'keyframe'" class="alert confirm-bar">
-      <span>将删除「{{ pendingDelete.label }}」。删除属于结构操作，不进入本地撤销（Ctrl/Cmd+Z），删除后无法在编辑器内恢复。</span>
-      <div class="row confirm-actions">
-        <button class="btn small danger" type="button" @click="confirmDelete">确认删除</button>
-        <button class="btn small" type="button" @click="cancelDelete">取消</button>
-      </div>
-    </div>
     <div class="keyframe-list">
       <button
         v-for="keyframe in sortedKeyframes"
@@ -51,7 +42,7 @@ function inputEvent(value: string): Event {
       </button>
     </div>
     <label v-if="selectedKeyframe" class="field keyframe-time">
-      当前关键帧时间（毫秒，仅非首帧可改）
+      时间 (ms)
       <NumberStepper
         :value="selectedKeyframe.atMs"
         :min="0"
@@ -60,16 +51,15 @@ function inputEvent(value: string): Event {
         @change="onKeyframeTimeChange(inputEvent($event))"
       />
     </label>
-    <p class="muted">新增的关键帧会接在最后一帧后 1 秒。首帧固定为 0。</p>
+    <p class="muted">首帧固定为 0 ms。新帧默认追加在末帧 1 秒后。</p>
   </PanelBox>
 </template>
 
 <style scoped>
-.confirm-bar { display: flex; flex-direction: column; gap: 6px; font-size: 12px; margin-bottom: 8px; }
-.confirm-actions { gap: 6px; }
-.keyframe-time { margin-top: 10px; }
+.keyframe-time { margin: 10px 0; }
 .keyframe-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
 .keyframe-chip { display: flex; justify-content: space-between; gap: 8px; border: 1px solid var(--border); background: var(--surface); border-radius: 7px; padding: 5px 8px; font-size: 12px; cursor: pointer; text-align: left; }
+.keyframe-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .keyframe-chip:hover { border-color: #9db4d6; }
 .keyframe-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
 </style>

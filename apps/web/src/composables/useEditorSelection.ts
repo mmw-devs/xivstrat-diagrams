@@ -120,7 +120,7 @@ export function useEditorSelection(scene: Ref<Scene | null>, uiError: Ref<string
     if (!initializedObjectSelection) {
       initializedObjectSelection = true;
       if (selectedObjectIds.value.length === 0 && next.objects.length > 0) {
-        selectedObjectIds.value = [next.objects[0]!.id];
+        selectedObjectIds.value = [(next.objects.find((item) => item.id === "MT") ?? next.objects[0]!).id];
       }
     }
   });

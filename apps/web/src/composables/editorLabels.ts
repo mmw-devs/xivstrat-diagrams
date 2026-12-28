@@ -9,7 +9,11 @@ export function objectKindLabel(object: SceneObject): string {
 
 export function objectDisplay(object: SceneObject): string {
   if (object.kind === "label") return object.text;
-  return object.label ?? object.id;
+  if (object.label) return object.label;
+  if (/^(o|act|shp|lbl)_[a-z0-9]+$/.test(object.id)) {
+    return objectKindLabel(object) + " · " + object.id.slice(-4);
+  }
+  return object.id;
 }
 
 /** 颜色语义的中文名，界面统一用它，不再直接显示 tone 原始英文值。 */

@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import type { SceneObject, SceneState, Step, Tone, Transition } from "@xivstrat/diagram-core";
+import type { Scene, SceneObject, SceneState, Step, Tone, Transition } from "@xivstrat/diagram-core";
 import { ACTOR_ROLES, getSceneDuration } from "@xivstrat/diagram-core";
 import {
   newId,
@@ -15,12 +15,14 @@ import {
   setObjectState,
   setSceneTitle,
   setTransition,
+  syncScene,
   updateObject,
   updateStep,
 } from "@xivstrat/diagram-editor";
-import { applyStructure } from "../api";
+import { applyStructure, type StructureOp } from "../api";
 import type { SceneRoom } from "./useSceneRoom";
 import type { EditorSelection } from "./useEditorSelection";
+import { movementTransition } from "../pathGeometry";
 import { objectDisplay } from "./editorLabels";
 import { clamp, round1 } from "./utils";
 
@@ -74,6 +76,17 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     pendingDelete.value = null;
   }
 
+  /** 只有首页能直接应用已校验的规划。协作场景即使断线也必须由服务端协调。 */
+  async function commitStructure(candidate: Scene, op: StructureOp): Promise<void> {
+    if (room.localMode) {
+      const draft = connection.value;
+      if (!draft || draft.provider) throw new Error("本地草稿不可用");
+      syncScene(draft.doc, candidate);
+      return;
+    }
+    await applyStructure(id, editToken.value, op);
+  }
+
   function requireDoc(): { doc: NonNullable<SceneRoom["room"]["value"]>["doc"]; keyframeId: string } | null {
     const currentRoom = connection.value;
     const keyframe = selectedKeyframe.value;
@@ -109,15 +122,17 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     structureBusy.value = true;
     try {
-      await applyStructure(id, editToken.value, {
+      // 本地同步写入、协作广播都可能先于请求返回，提前登记要选中的帧。
+      pendingSelectKeyframeId.value = plan.keyframe.id;
+      await commitStructure(plan.scene, {
         type: "add-keyframe",
         keyframe: plan.keyframe,
         expectedLastId: last.id,
         expectedLastAtMs: last.atMs,
       });
-      pendingSelectKeyframeId.value = plan.keyframe.id;
       uiError.value = "";
     } catch (err) {
+      pendingSelectKeyframeId.value = "";
       showStructureError(err, "新增关键帧失败，请稍后重试");
     } finally {
       structureBusy.value = false;
@@ -156,7 +171,7 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     structureBusy.value = true;
     try {
-      await applyStructure(id, editToken.value, {
+      await commitStructure(plan.scene, {
         type: "remove-keyframe",
         keyframeId: k.id,
         expectedAtMs: k.atMs,
@@ -187,7 +202,7 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     structureBusy.value = true;
     try {
-      await applyStructure(id, editToken.value, {
+      await commitStructure(plan.scene, {
         type: "update-keyframe-time",
         keyframeId,
         atMs,
@@ -276,7 +291,7 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     structureBusy.value = true;
     try {
-      await applyStructure(id, editToken.value, {
+      await commitStructure(plan.scene, {
         type: "add-object",
         object,
         pose,
@@ -322,7 +337,7 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     structureBusy.value = true;
     try {
-      await applyStructure(id, editToken.value, {
+      await commitStructure(plan.scene, {
         type: "remove-object",
         objectId,
       });
@@ -520,7 +535,9 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     const value = select.value;
     if (value === "via") return;
-    const transition: Transition = { mode: value as "hold" | "cut" | "linear" };
+    const transition: Transition = value === "linear"
+      ? movementTransition([], activeTransition.value)
+      : { mode: value as "hold" | "cut" };
     if (setTransition(data.doc, k.id, objectId, transition, { origin: origin.value })) uiError.value = "";
   }
 
@@ -548,7 +565,7 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     structureBusy.value = true;
     try {
-      await applyStructure(id, editToken.value, { type: "add-step", step });
+      await commitStructure(plan.scene, { type: "add-step", step });
       uiError.value = "";
     } catch (err) {
       showStructureError(err, "新增步骤失败，请稍后重试");
@@ -599,7 +616,7 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     structureBusy.value = true;
     try {
-      await applyStructure(id, editToken.value, {
+      await commitStructure(plan.scene, {
         type: "update-step",
         stepId,
         patch: { atMs },
@@ -642,7 +659,7 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     structureBusy.value = true;
     try {
-      await applyStructure(id, editToken.value, { type: "remove-step", stepId });
+      await commitStructure(plan.scene, { type: "remove-step", stepId });
       uiError.value = "";
     } catch (err) {
       showStructureError(err, "删除步骤失败，请稍后重试");
@@ -694,7 +711,7 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
           uiError.value = `不能复制对象：${plan.issues[0]?.message ?? "场景未通过校验"}`;
           break;
         }
-        await applyStructure(id, editToken.value, {
+        await commitStructure(plan.scene, {
           type: "add-object",
           object: copy,
           pose,
@@ -747,7 +764,7 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     }
     structureBusy.value = true;
     try {
-      await applyStructure(id, editToken.value, { type: "reorder-steps", stepIds });
+      await commitStructure(plan.scene, { type: "reorder-steps", stepIds });
       uiError.value = "";
     } catch (err) {
       showStructureError(err, "重排步骤失败，请稍后重试");

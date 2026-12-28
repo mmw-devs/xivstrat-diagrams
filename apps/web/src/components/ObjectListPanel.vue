@@ -5,11 +5,13 @@ import { ACTOR_ROLE_OPTIONS, resolveActorIconUrls } from "../assets";
 import { TONE_LABELS } from "../composables/editorLabels";
 import { objectDisplay, objectKindLabel } from "../composables/editorLabels";
 import { useEditorContext } from "../composables/editorContext";
+import UiIcon from "./UiIcon.vue";
 import PanelBox from "./PanelBox.vue";
 
 const editor = useEditorContext();
 const {
   objects,
+  frame,
   selectedObjectIds,
   selectObject,
   objectAddOpen,
@@ -42,7 +44,7 @@ function onToneChange(event: Event): void {
   <PanelBox class="object-panel" :title="`对象（${objects.length}）`">
     <template #actions>
       <button class="btn small" type="button" @click="objectAddOpen = !objectAddOpen">
-        {{ objectAddOpen ? "收起添加" : "+ 添加对象" }}
+        <UiIcon :name="objectAddOpen ? 'close' : 'plus'" :size="15" />{{ objectAddOpen ? "收起" : "添加" }}
       </button>
     </template>
 
@@ -86,6 +88,8 @@ function onToneChange(event: Event): void {
         type="button"
         class="object-item"
         :class="{ selected: selectedObjectIds.includes(object.id) }"
+        :aria-pressed="selectedObjectIds.includes(object.id)"
+        :title="object.id"
         @click="onObjectClick($event, object.id)"
       >
         <img
@@ -95,9 +99,12 @@ function onToneChange(event: Event): void {
           alt=""
           draggable="false"
         />
-        <span class="tag">{{ objectKindLabel(object) }}</span>
+        <span v-else-if="object.kind === 'shape'" class="shape-dot"></span>
+        <UiIcon v-else-if="object.kind !== 'actor' || object.role === 'waymark' || object.role === 'marker'" name="frame" :size="20" />
         <span class="grow object-name">{{ objectDisplay(object) }}</span>
-        <span class="muted mono object-id">{{ object.id }}</span>
+        <span class="muted">{{ objectKindLabel(object) }}</span>
+        <UiIcon v-if="frame?.poses[object.id]?.visible" name="eye" :size="15" />
+        <span v-else class="muted">隐藏</span>
       </button>
     </div>
   </PanelBox>
@@ -105,11 +112,14 @@ function onToneChange(event: Event): void {
 
 <style scoped>
 .add-box { border: 1px dashed var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; background: var(--surface-soft); }
-.object-list { display: flex; flex-direction: column; gap: 4px; max-height: 250px; overflow: auto; }
-.object-item { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 5px 6px; cursor: pointer; font-size: 13px; }
+.object-panel { padding: 12px 14px; }
+.object-list { display: flex; flex-direction: column; gap: 2px; }
+.object-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 6px 8px; cursor: pointer; font-size: 13px; }
 .object-item:hover { background: var(--surface-soft); }
-.object-item.selected { background: var(--accent-soft); border-color: var(--accent-border); }
-.object-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.object-id { font-size: 10px; flex-shrink: 0; max-width: 72px; overflow: hidden; text-overflow: ellipsis; }
-.object-icon { width: 20px; height: 20px; object-fit: contain; flex-shrink: 0; }
+.object-item.selected { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent-border); }
+.object-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.object-icon, .shape-dot { width: 21px; height: 21px; object-fit: contain; flex-shrink: 0; }
+.shape-dot { background: #ffbf7c70; border: 1px solid #e67c2c; border-radius: 50%; }
+.object-item .muted { font-size: 12px; }
+.object-item svg { color: #98938b; }
 </style>

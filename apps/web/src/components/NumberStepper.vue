@@ -87,7 +87,7 @@ function nudge(direction: 1 | -1): void {
 .stepper-btn { flex-shrink: 0; width: 26px; border: 1px solid var(--border); background: var(--surface-soft); cursor: pointer; font-size: 14px; line-height: 1; color: inherit; }
 .stepper-btn:first-child { border-radius: 6px 0 0 6px; border-right: none; }
 .stepper-btn:last-child { border-radius: 0 6px 6px 0; border-left: none; }
-.stepper-btn:hover:not(:disabled) { background: #e8eef8; }
+.stepper-btn:hover:not(:disabled) { background: var(--accent-soft); }
 .stepper-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .stepper.disabled { opacity: 0.6; }
 </style>

@@ -1,9 +1,17 @@
 <script setup lang="ts">
+import { nextTick, ref } from "vue";
+import UiIcon from "./UiIcon.vue";
+import BrandLink from "./BrandLink.vue";
+import SceneFilePanel from "./SceneFilePanel.vue";
 import { useEditorContext } from "../composables/editorContext";
 
 const editor = useEditorContext();
 const {
   scene,
+  localMode,
+  localStored,
+  downloadDraft,
+  issues,
   selectedKeyframeId,
   synced,
   connection,
@@ -29,6 +37,19 @@ const {
   copyAgentPrompt,
 } = editor;
 
+const titles = {
+  open: "打开场景", new: "新建协作场景", create: "将草稿转为协作场景",
+  share: "分享与协作", agent: "Agent 接入", help: "操作指南",
+};
+const dialog = ref<HTMLDialogElement>();
+const panel = ref<keyof typeof titles>();
+
+async function show(name: keyof typeof titles) {
+  panel.value = name;
+  await nextTick();
+  dialog.value?.showModal();
+}
+
 function onSelfNameInput(event: Event): void {
   selfName.value = (event.target as HTMLInputElement).value;
 }
@@ -45,30 +66,48 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
 </script>
 
 <template>
-  <header class="card editor-head">
-    <div class="row head-row">
-      <input
-        class="input title-input"
-        type="text"
-        maxlength="80"
-        placeholder="场景标题"
-        :value="scene?.title ?? ''"
-        @change="onTitleChange"
-      />
-      <span class="tag" :class="{ ok: synced, warn: !synced }">
-        {{ synced ? "已连接实时房间" : connection === "connected" ? "正在同步…" : "正在重新连接…" }}
-      </span>
-      <span class="tag">最近落盘 {{ savedAt ? formatClock(savedAt) : "—" }}</span>
-      <span class="tag ok">已校验版本 v{{ validatedVersion ?? "—" }}</span>
-      <span class="spacer"></span>
-      <button class="btn small" type="button" :disabled="!canUndo" title="Ctrl/⌘ + Z" @click="doUndo">撤销</button>
-      <button class="btn small" type="button" :disabled="!canRedo" title="Ctrl/⌘ + Shift + Z" @click="doRedo">重做</button>
-      <a class="btn small" :href="readUrl" target="_blank" rel="noopener">打开只读播放 ↗</a>
+  <header class="topbar editor-head">
+    <BrandLink />
+    <label class="scene-name" title="点击修改场景标题">
+      <input type="text" maxlength="80" aria-label="场景标题" placeholder="未命名场景" :value="scene?.title ?? ''" @change="onTitleChange" />
+      <UiIcon name="pencil" :size="14" />
+    </label>
+    <div class="tools">
+      <button class="btn flat" title="新建协作场景" aria-label="新建场景" @click="show('new')"><UiIcon name="new" /><span>新建</span></button>
+      <button class="btn flat" title="打开链接、导入 JSON 或查看最近场景" aria-label="打开场景" @click="show('open')"><UiIcon name="open" /><span>打开</span></button>
+      <button class="btn flat" title="下载当前草稿 JSON" aria-label="导出 JSON" @click="downloadDraft"><UiIcon name="download" /><span>导出</span></button>
+      <i class="divider"></i>
+      <button class="btn flat icon" :disabled="!canUndo" title="撤销 Ctrl/⌘ + Z" aria-label="撤销" @click="doUndo"><UiIcon name="undo" /></button>
+      <button class="btn flat icon" :disabled="!canRedo" title="重做 Ctrl/⌘ + Shift + Z" aria-label="重做" @click="doRedo"><UiIcon name="redo" /></button>
     </div>
+    <span class="spacer"></span>
+    <span v-if="localMode" class="status" :class="{ warn: !localStored }" title="关闭标签页前请导出 JSON 或创建协作场景">
+      <i></i>{{ localStored ? "本标签页暂存" : "无法暂存，请导出" }}
+    </span>
+    <span v-else class="status" :class="{ warn: !synced }" :title="savedAt ? '最近保存 ' + formatClock(savedAt) : '等待保存'">
+      <i></i>{{ synced ? '已连接 · v' + (validatedVersion ?? '—') : connection === 'connected' ? '同步中' : '正在重连' }}
+    </span>
+    <button class="btn flat icon" title="操作指南与快捷键" aria-label="操作指南" @click="show('help')"><UiIcon name="help" :size="19" /></button>
+    <template v-if="!localMode">
+      <a class="btn flat icon" :href="readUrl" target="_blank" rel="noopener" title="打开只读预览" aria-label="打开只读预览"><UiIcon name="external" /></a>
+      <button class="btn flat" title="Agent 接入" aria-label="Agent 接入" @click="show('agent')"><UiIcon name="agent" /><span>Agent</span></button>
+    </template>
+    <button v-if="localMode" class="btn primary" :disabled="!!issues.length" @click="show('create')">
+      <UiIcon name="users" :size="17" />创建协作场景
+    </button>
+    <button v-else class="btn primary" @click="show('share')">
+      <UiIcon name="users" :size="17" />分享 · {{ members.length }} 人
+    </button>
+  </header>
 
-    <details class="share">
-      <summary>分享链接与在线成员（{{ members.length }} 人在线）</summary>
-      <div class="share-body">
+  <dialog ref="dialog" aria-labelledby="dialog-title" @close="panel = undefined" @click.self="dialog?.close()">
+    <section v-if="panel" class="dialog-body stack">
+      <header class="row">
+        <h2 id="dialog-title" class="grow">{{ titles[panel] }}</h2>
+        <button class="btn icon flat" aria-label="关闭" @click="dialog?.close()"><UiIcon name="close" /></button>
+      </header>
+      <SceneFilePanel v-if="panel === 'open' || panel === 'new' || panel === 'create'" :mode="panel" />
+      <div v-else-if="panel === 'share'" class="share-body">
         <div class="link-row">
           <label class="field grow">
             只读链接（任何人都能看，改不了）
@@ -119,11 +158,7 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
           </div>
         </div>
       </div>
-    </details>
-
-    <details class="share">
-      <summary>Agent 接入（把你的 agent 接到当前场景）</summary>
-      <div class="share-body">
+      <div v-else-if="panel === 'agent'" class="share-body">
         <p class="muted">
           复制下面的接入指令发给你的 agent。它会读取技能文档，通过 Agent 接口读取并修改当前实时草稿，修改会实时出现在这个编辑器里。
         </p>
@@ -146,23 +181,64 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
         </div>
         <span v-if="copyNotice" class="tag ok">{{ copyNotice }}</span>
       </div>
-    </details>
-  </header>
+      <template v-else>
+        <p v-if="localMode">本地草稿只在当前标签页暂存。关闭前请导出 JSON，或创建协作场景保存到服务器。</p>
+        <p v-else>修改会实时同步。仅分享只读链接即可让队友观看。编辑链接允许修改，管理链接可轮换编辑凭证或删除场景。</p>
+        <p>拖动素材到场地，或点击素材放到中心。点选对象可修改属性，拖动空白处可框选。添加关键帧后移动对象，在属性中设置进入该帧的过渡。</p>
+        <p>选中对象后点击「绘制路径」。点空白追加途经点，点线段插入，拖动编号点或终点可调整路线。切到「手绘」按住拖动，松手会重画整段。每次修改都可撤销。</p>
+        <p>步骤控制讲解顺序。编辑时点击步骤会选择最近的关键帧，试播时则跳到步骤的准确时间。</p>
+        <hr />
+        <div v-for="[keys, action] in [['Shift + 点击','加选或取消选择'],['方向键','微调位置，按住 Shift 移动 10 单位'],['Ctrl / ⌘ + D','复制所选对象'],['Delete','删除选中途经点或主选对象'],['Ctrl / ⌘ + Z','撤销属性、位置或路径修改'],['Ctrl / ⌘ + Shift + Z','重做'],['Esc','退出路径编辑、取消确认或清空选区']]" :key="keys" class="row">
+          <span class="grow">{{ action }}</span><kbd>{{ keys }}</kbd>
+        </div>
+      </template>
+    </section>
+  </dialog>
 </template>
 
 <style scoped>
-.editor-head { padding: 10px 14px; margin-bottom: 0; position: relative; z-index: 20; }
-.head-row { gap: 8px; }
-.title-input { flex: 1 1 220px; max-width: 420px; font-size: 15px; font-weight: 600; }
-.spacer { flex: 1; }
-.share { margin-top: 8px; }
-.share summary { cursor: pointer; font-size: 13px; color: var(--accent); user-select: none; }
-.share-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; position: absolute; left: 0; right: 0; top: 100%; z-index: 25; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-.link-row .field { width: 100%; }
-.members-row { align-items: flex-end; }
-.member-chips { display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 4px; }
-.member-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; font-size: 12px; }
-@media (max-width: 820px) {
-  .editor-head { position: static; }
+.editor-head { flex: none; gap: 8px; height: 56px; padding: 0 18px; }
+.editor-head .brand { margin-right: 10px; }
+.scene-name { min-width: 0; display: flex; align-items: center; gap: 4px; color: var(--muted); padding: 0 12px; border-left: 1px solid var(--border); }
+.scene-name input { width: clamp(130px, 13vw, 235px); min-width: 0; padding: 5px 4px; font-weight: 600; color: var(--text); border-radius: 4px; border: 0; background: transparent; text-overflow: ellipsis; }
+.scene-name input:hover, .scene-name input:focus { background: var(--surface-soft); }
+.tools, .status { display: flex; align-items: center; gap: 3px; }
+.status { gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.status i { width: 7px; height: 7px; border-radius: 50%; background: #319968; }
+.status.warn i { background: #cf7925; }
+.divider { height: 20px; margin: 0 6px; border-left: 1px solid var(--border); }
+dialog { width: min(92vw, 510px); padding: 0; background: var(--surface); color: var(--text); max-height: 88dvh; border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 20px 80px #30231133; }
+dialog::backdrop { background: #251f1b5c; }
+.dialog-body { padding: 20px 24px 24px; font-size: 13px; }
+.share-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.link-row .row { flex-wrap: nowrap; }
+.link-row input { flex: 1; }
+.member-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.member-chip { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+kbd { background: var(--surface-soft); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; }
+@media (max-width: 1160px) {
+  .editor-head { padding: 0 10px; gap: 4px; }
+  .editor-head .flat span { display: none; }
+}
+@media (max-width: 885px) {
+  .editor-head :deep(.brand span), .scene-name svg { display: none; }
+  .scene-name { padding: 0 4px; }
+  .editor-head .brand { margin: 0; }
+}
+@media (max-width: 740px) {
+  .editor-head { flex-wrap: wrap; height: auto; padding: 7px 8px; row-gap: 4px; }
+  .scene-name { flex: 1; }
+  .scene-name input { width: 100%; }
+  .status, .editor-head .spacer { display: none; }
+  .editor-head .btn.primary { padding: 5px 8px; }
+  .tools { order: 1; width: 100%; justify-content: space-evenly; }
+  .tools .btn.flat span { display: inline; }
+  .tools .btn { padding: 5px; }
+  .dialog-body { padding: 15px; }
+}
+@media (max-width: 420px) {
+  .scene-name { border: 0; padding: 0; }
+  .editor-head .btn.flat { padding: 3px; }
+  .editor-head .btn.primary { font-size: 12px; }
 }
 </style>
