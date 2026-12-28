@@ -133,13 +133,18 @@ function renderActorIcons(object: ActorObject, pose: Pose, icons: readonly strin
   return `${images}${label}`;
 }
 
+function isWaymarkRole(role: string): boolean {
+  return role === "waymark" || role.startsWith("waymark-");
+}
+
 function actorDefaultSize(role: string): number {
+  if (isWaymarkRole(role)) return 12;
   return role === "boss" || role === "enemy-level1" ? 22 : 13;
 }
 
 function defaultActorTone(role: string): Tone {
   if (role === "boss" || role === "enemy-level1") return "boss";
-  if (role === "waymark") return "warning";
+  if (isWaymarkRole(role)) return "warning";
   if (role === "marker") return "neutral";
   return "team-a";
 }
@@ -148,7 +153,7 @@ function renderActorShape(object: ActorObject, pose: Pose): string {
   const style = TONE_STYLES[object.tone ?? defaultActorTone(object.role)];
   const { x, y } = pose;
 
-  if (object.role === "waymark") {
+  if (isWaymarkRole(object.role)) {
     const half = object.size ?? 12;
     const label = object.label ?? object.id;
     const text = label

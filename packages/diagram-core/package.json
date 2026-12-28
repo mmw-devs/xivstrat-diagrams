@@ -8,11 +8,15 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./runtime": {
+      "types": "./src/runtime.ts",
+      "default": "./src/runtime.ts"
     }
   },
   "types": "./src/index.ts",
   "dependencies": {
-    "@mmw-devs/xivstrat-reference": "^0.3.0",
+    "@mmw-devs/xivstrat-reference": "^0.4.5",
     "zod": "4.6.7"
   }
 }
