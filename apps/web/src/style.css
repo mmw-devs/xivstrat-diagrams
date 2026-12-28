@@ -107,6 +107,11 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 6px 0; }
   overflow: hidden;
 }
 .stage-wrap > svg { display: block; width: 100%; height: auto; background: url("./arena.svg") center / 100% 100% no-repeat; }
+.stage-wrap.snap-grid > svg {
+  --cell: calc(100% / var(--grid-divisions));
+  background: radial-gradient(circle, #ffe0a8bb 1.2px, transparent 1.8px) center / var(--cell) var(--cell) repeat,
+    url("./arena.svg") center / 100% 100% no-repeat;
+}
 .stage-wrap > svg > rect:first-child { fill: transparent; }
 .stage-wrap > svg > g > image { filter: drop-shadow(0 2px 2px #150a0ab3); }
 .stage-wrap > svg text:not([paint-order]) { font-weight: 700; }

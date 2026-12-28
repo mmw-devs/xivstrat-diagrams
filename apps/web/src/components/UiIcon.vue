@@ -31,6 +31,7 @@ const paths = {
   help: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2q-2 1-2 3m0 3v.2",
   close: "M6 6l12 12M6 18 18 6",
   pencil: "M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4",
+  magnet: "M3 4h6v9a3 3 0 0 0 6 0V4h6v9a9 9 0 0 1-18 0ZM3 9h6m6 0h6",
   grid: "M3 3h18v18H3zM9 3v18m6-18v18M3 9h18M3 15h18",
   frame: "M12 3l9 9-9 9-9-9z",
   layers: "m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5",

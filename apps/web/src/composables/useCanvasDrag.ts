@@ -3,12 +3,7 @@ import { setObjectState } from "@xivstrat/diagram-editor";
 import type { SceneRoom } from "./useSceneRoom";
 import type { EditorSelection } from "./useEditorSelection";
 import { clamp, round1 } from "./utils";
-
-interface DragItem {
-  id: string;
-  startX: number;
-  startY: number;
-}
+import { moveOffset, type DragItem } from "../gridSnap";
 
 interface MarqueeRect {
   left: number;
@@ -21,10 +16,13 @@ type DragMode = "move" | "marquee" | null;
 
 export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
   const dragging = ref(false);
+  const snapEnabled = ref(false);
+  const shouldSnap = (event: MouseEvent) => snapEnabled.value && !event.altKey;
   const marqueeRect = ref<MarqueeRect | null>(null);
   const previewOffset = ref<{ x: number; y: number } | null>(null);
 
   let mode: DragMode = null;
+  let activePointer = -1;
   let pointerDown = { x: 0, y: 0 };
   let moved = false;
   let additive = false;
@@ -169,7 +167,9 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     const connection = room.room.value;
     const keyframe = selection.selectedKeyframe.value;
     if (!current || !connection || !keyframe) return;
+    if (round1(moveDelta.x) === 0 && round1(moveDelta.y) === 0) return;
     const doc = connection.doc;
+    room.stopCapturing();
     doc.transact(
       () => {
         for (const item of moveItems) {
@@ -186,16 +186,18 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
       },
       room.origin.value,
     );
+    room.stopCapturing();
     room.uiError.value = "";
   }
 
   function onCanvasPointerDown(event: PointerEvent): void {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || mode || !event.isPrimary) return;
     if (!canDrag.value) return;
     const point = pointerToArena(event);
     if (!point) return;
     const stage = event.currentTarget as HTMLElement;
     stage.setPointerCapture(event.pointerId);
+    activePointer = event.pointerId;
     pointerDown = { x: event.clientX, y: event.clientY };
     moved = false;
     additive = event.shiftKey || event.metaKey || event.ctrlKey;
@@ -246,7 +248,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
   function onCanvasPointerMove(event: PointerEvent): void {
     const point = pointerToArena(event);
     if (point && !room.localMode) broadcastCursor(point);
-    if (!mode) return;
+    if (!mode || event.pointerId !== activePointer) return;
     if (!moved) {
       if (Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) < 3) return;
       moved = true;
@@ -254,12 +256,9 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     const current = room.scene.value;
     if (!point || !current) return;
     if (mode === "move") {
-      const minX = Math.min(...moveItems.map((item) => item.startX));
-      const maxX = Math.max(...moveItems.map((item) => item.startX));
-      const minY = Math.min(...moveItems.map((item) => item.startY));
-      const maxY = Math.max(...moveItems.map((item) => item.startY));
-      const dx = clamp(point.x - moveStart.x, -minX, current.arena.width - maxX);
-      const dy = clamp(point.y - moveStart.y, -minY, current.arena.height - maxY);
+      const [dx, dy] = moveOffset(
+        moveItems, hitId, [point.x - moveStart.x, point.y - moveStart.y], current.arena, shouldSnap(event),
+      );
       moveDelta = { x: dx, y: dy };
       previewOffset.value = { x: round1(dx), y: round1(dy) };
       applyPreviewTransform();
@@ -274,7 +273,10 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
   }
 
   function onCanvasPointerUp(event: PointerEvent): void {
-    if (!mode) return;
+    if (!mode || event.pointerId !== activePointer) return;
+    const canceled = event.type !== "pointerup";
+    // 松手前可能切换了 Alt 或移到了新的网格线。
+    if (!canceled) onCanvasPointerMove(event);
     const currentMode = mode;
     const wasMoved = moved;
     mode = null;
@@ -284,6 +286,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     if (currentMode === "move") {
       clearPreviewTransform();
       previewOffset.value = null;
+      if (canceled) return;
       if (wasMoved) {
         commitMove();
       } else if (!additive && hitId && selection.selectedObjectIds.value.length > 1) {
@@ -296,7 +299,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
 
     const hadMarquee = !!marqueeRect.value;
     marqueeRect.value = null;
-    if (wasMoved && hadMarquee) {
+    if (!canceled && wasMoved && hadMarquee) {
       const ids = objectsInsideMarquee();
       if (additive) selection.selectObjects(ids, { additive: true });
       else selection.selectObjects(ids);
@@ -305,6 +308,8 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
 
   return {
     dragging,
+    snapEnabled,
+    shouldSnap,
     marqueeRect,
     previewOffset,
     canDrag,
