@@ -198,3 +198,33 @@ test("相邻瞬移不改变路径端点，微调受场地边界限制，属性�
   assert.deepEqual(editor.selectedKeyframe.value?.states.MT, { x: 300, y: 180 });
   unmount();
 });
+
+test("路径编辑器切换平滑曲线与缓动支持撤销/重做，清空途经点时移除 curve", async (t) => {
+  const storage = mockBrowser(t);
+  const source = createStarterScene();
+  source.keyframes[1]!.transitions!.MT = { mode: "via", via: [[150, 300]] };
+  storage.setItem("xivstrat:local-draft", JSON.stringify(source));
+  const { editor, unmount } = await mount();
+  const path = editor.path;
+  path.begin();
+  assert.equal(path.curve, "polyline");
+  assert.equal(path.easing, "linear");
+  assert.ok(path.setCurve("smooth"));
+  assert.equal(path.curve, "smooth");
+  assert.ok(path.setEasing("ease-in-out"));
+  assert.equal(path.easing, "ease-in-out");
+  assert.equal(editor.issues.value.length, 0);
+  // 清空途经点切回 linear 时必须移除 curve，同时保留 easing
+  assert.ok(path.commit([]));
+  assert.deepEqual(editor.activeTransition.value, { mode: "linear", easing: "ease-in-out" });
+  assert.equal(editor.issues.value.length, 0);
+  editor.doUndo();
+  assert.deepEqual(editor.activeTransition.value, {
+    mode: "via", via: [[150, 300]], curve: "smooth", easing: "ease-in-out",
+  });
+  editor.doUndo();
+  assert.equal(path.easing, "linear");
+  editor.doUndo();
+  assert.equal(path.curve, "polyline");
+  unmount();
+});

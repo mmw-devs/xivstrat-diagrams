@@ -13,13 +13,8 @@ const {
   selectKeyframe,
   addNewKeyframe,
   removeCurrentKeyframe,
-  onKeyframeTimeChange,
-
+  setKeyframeTime,
 } = editor;
-
-function inputEvent(value: string): Event {
-  return { target: { value } } as unknown as Event;
-}
 </script>
 
 <template>
@@ -48,7 +43,7 @@ function inputEvent(value: string): Event {
         :min="0"
         :step="100"
         :disabled="structureBusy || isFirstKeyframe"
-        @change="onKeyframeTimeChange(inputEvent($event))"
+        @change="setKeyframeTime($event)"
       />
     </label>
     <p class="muted">首帧固定为 0 ms。新帧默认追加在末帧 1 秒后。</p>

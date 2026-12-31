@@ -115,9 +115,17 @@ export const stateSchema = z.strictObject({
   visible: z.boolean().optional(),
 });
 
+export const TRANSITION_CURVES = ["polyline", "smooth"] as const;
+export type TransitionCurve = (typeof TRANSITION_CURVES)[number];
+
+export const TRANSITION_EASINGS = ["linear", "ease-in", "ease-out", "ease-in-out"] as const;
+export type TransitionEasing = (typeof TRANSITION_EASINGS)[number];
+
 export const transitionSchema = z.strictObject({
   mode: z.enum(["hold", "cut", "linear", "via"]),
   via: z.array(pointSchema).min(1).max(16).optional(),
+  curve: z.enum(TRANSITION_CURVES).optional(),
+  easing: z.enum(TRANSITION_EASINGS).optional(),
   startAtMs: z.number().int().min(0).optional(),
   endAtMs: z.number().int().min(0).optional(),
 });

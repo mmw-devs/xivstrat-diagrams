@@ -1,0 +1,552 @@
+import { ref } from "vue";
+import type {
+  SceneObject,
+  SceneState,
+  Tone,
+  Transition,
+  TransitionCurve,
+  TransitionEasing,
+} from "@xivstrat/diagram-core";
+import { ACTOR_ROLES, TRANSITION_CURVES, TRANSITION_EASINGS } from "@xivstrat/diagram-core";
+import {
+  newId,
+  planAddObject,
+  planRemoveObject,
+  setObjectState,
+  setTransition,
+  updateObject,
+} from "@xivstrat/diagram-editor";
+import type { EditorActionDeps } from "./editorActionShared";
+import { movementTransition } from "../pathGeometry";
+import { objectDisplay } from "./editorLabels";
+import { clamp, round1 } from "./utils";
+
+export type ShapeNumberField =
+  | "radius"
+  | "innerRadius"
+  | "outerRadius"
+  | "angle"
+  | "length"
+  | "width";
+
+export function useObjectActions(deps: EditorActionDeps) {
+  const { room, selection, pendingDelete, commitStructure, requireDoc } = deps;
+  const { scene, uiError, structureBusy, origin, showStructureError } = room;
+  const {
+    selectedKeyframe,
+    selectedObject,
+    actorObject,
+    labelObject,
+    shapeObject,
+    activePose,
+    activeExplicitState,
+    activeTransition,
+    transitionMode,
+    selectedObjectId,
+    selectedObjectIds,
+    selectedObjects,
+    selectObject,
+    selectObjects,
+    shapeNumber,
+  } = selection;
+
+  const newKind = ref("any");
+  const newLabel = ref("");
+  const newTone = ref<Tone | "">("team-a");
+  const objectAddOpen = ref(false);
+
+  function buildObjectForKind(
+    kind: string,
+    options: { label?: string; tone?: Tone } = {},
+  ): SceneObject {
+    const objectId = newId("o");
+    const label = options.label?.trim().slice(0, 16);
+    const base = {
+      id: objectId,
+      ...(label ? { label } : {}),
+      ...(options.tone ? { tone: options.tone } : {}),
+    };
+    if ((ACTOR_ROLES as readonly string[]).includes(kind)) {
+      return { ...base, kind: "actor", role: kind };
+    }
+    switch (kind) {
+      case "circle":
+        return { ...base, kind: "shape", shape: "circle", radius: 60 };
+      case "ring":
+        return { ...base, kind: "shape", shape: "ring", innerRadius: 40, outerRadius: 80 };
+      case "sector":
+        return { ...base, kind: "shape", shape: "sector", radius: 70, angle: 90 };
+      case "line":
+        return { ...base, kind: "shape", shape: "line", length: 100, width: 6, arrow: true };
+      default:
+        return { ...base, kind: "label", text: "说明文字" };
+    }
+  }
+
+  async function addObjectAt(
+    kind: string,
+    x?: number,
+    y?: number,
+    options: { label?: string; tone?: Tone } = {},
+  ): Promise<boolean> {
+    const current = scene.value;
+    const keyframe = selectedKeyframe.value;
+    if (!current || !keyframe || structureBusy.value) return false;
+    if (current.objects.length >= 200) {
+      uiError.value = "对象数量已经达到上限 200";
+      return false;
+    }
+    const object = buildObjectForKind(kind, options);
+    const pose: SceneState = {
+      x: round1(clamp(x ?? current.arena.width / 2, 0, current.arena.width)),
+      y: round1(clamp(y ?? current.arena.height / 2, 0, current.arena.height)),
+    };
+    const plan = planAddObject(current, object, pose, { keyframeId: keyframe.id });
+    if (!plan.ok) {
+      uiError.value = `不能新增对象：${plan.issues[0]?.message ?? "场景未通过校验"}`;
+      return false;
+    }
+    structureBusy.value = true;
+    try {
+      await commitStructure(plan.scene, {
+        type: "add-object",
+        object,
+        pose,
+        keyframeId: keyframe.id,
+      });
+      uiError.value = "";
+      selectObject(object.id);
+      return true;
+    } catch (err) {
+      showStructureError(err, "添加对象失败，请稍后重试");
+      return false;
+    } finally {
+      structureBusy.value = false;
+    }
+  }
+
+  async function addObjectFromForm(): Promise<void> {
+    const label = newLabel.value.trim().slice(0, 16);
+    const tone = newTone.value || undefined;
+    const ok = await addObjectAt(newKind.value, undefined, undefined, { label, tone });
+    if (ok) newLabel.value = "";
+  }
+
+  function removeSelectedObject(): void {
+    const current = scene.value;
+    const object = selectedObject.value;
+    if (!current || !object || structureBusy.value) return;
+    const plan = planRemoveObject(current, object.id);
+    if (!plan.ok) {
+      uiError.value = plan.issues[0]?.message ?? "不能删除这个对象";
+      return;
+    }
+    pendingDelete.value = { kind: "object", id: object.id, label: objectDisplay(object) };
+  }
+
+  async function performRemoveObject(objectId: string): Promise<void> {
+    const current = scene.value;
+    if (!current || structureBusy.value) return;
+    const plan = planRemoveObject(current, objectId);
+    if (!plan.ok) {
+      uiError.value = plan.issues[0]?.message ?? "不能删除这个对象";
+      return;
+    }
+    structureBusy.value = true;
+    try {
+      await commitStructure(plan.scene, {
+        type: "remove-object",
+        objectId,
+      });
+      uiError.value = "";
+    } catch (err) {
+      showStructureError(err, "删除对象失败，请稍后重试");
+    } finally {
+      structureBusy.value = false;
+    }
+  }
+
+  function patchSelected(patch: Record<string, unknown>): void {
+    const data = requireDoc();
+    const object = selectedObject.value;
+    if (!data || !object) return;
+    if (updateObject(data.doc, object.id, patch, { origin: origin.value })) uiError.value = "";
+  }
+
+  function setObjectLabel(raw: string): string {
+    const value = raw.trim().slice(0, 16);
+    patchSelected({ label: value.length > 0 ? value : undefined });
+    return value;
+  }
+
+  function onLabelChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    input.value = setObjectLabel(input.value);
+  }
+
+  function setObjectTone(value: string): void {
+    patchSelected({ tone: value || undefined });
+  }
+
+  function onToneChange(event: Event): void {
+    setObjectTone((event.target as HTMLSelectElement).value);
+  }
+
+  function setObjectLayer(raw: string): string | null {
+    const object = selectedObject.value;
+    if (!object) return null;
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      patchSelected({ layer: undefined });
+      return "";
+    }
+    const value = Number(trimmed);
+    if (!Number.isInteger(value) || value < -999 || value > 999) {
+      uiError.value = "层级需要是 -999 到 999 之间的整数";
+      return object.layer === undefined ? "" : String(object.layer);
+    }
+    patchSelected({ layer: value });
+    return String(value);
+  }
+
+  function onLayerChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const next = setObjectLayer(input.value);
+    if (next !== null) input.value = next;
+  }
+
+  function setActorRole(value: string): void {
+    patchSelected({ role: value });
+  }
+
+  function onRoleChange(event: Event): void {
+    setActorRole((event.target as HTMLSelectElement).value);
+  }
+
+  function setActorSize(raw: string): string | null {
+    const object = actorObject.value;
+    if (!object) return null;
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      patchSelected({ size: undefined });
+      return "";
+    }
+    const value = Number(trimmed);
+    if (!Number.isFinite(value) || value <= 0) {
+      uiError.value = "尺寸需要是大于 0 的数字";
+      return object.size === undefined ? "" : String(object.size);
+    }
+    const rounded = round1(value);
+    patchSelected({ size: rounded });
+    return String(rounded);
+  }
+
+  function onSizeChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const next = setActorSize(input.value);
+    if (next !== null) input.value = next;
+  }
+
+  function setLabelText(raw: string): string | null {
+    const object = labelObject.value;
+    if (!object) return null;
+    const value = raw.trim().slice(0, 80);
+    if (value.length === 0) {
+      uiError.value = "文字对象的内容不能为空";
+      return object.text;
+    }
+    patchSelected({ text: value });
+    return value;
+  }
+
+  function onLabelTextChange(event: Event): void {
+    const input = event.target as HTMLTextAreaElement;
+    const next = setLabelText(input.value);
+    if (next !== null) input.value = next;
+  }
+
+  function setShapeNumber(field: ShapeNumberField, raw: string): string | null {
+    const object = shapeObject.value;
+    if (!object) return null;
+    const current = shapeNumber(field);
+    const value = Number(raw);
+    let message = "";
+    let rounded = value;
+    if (!Number.isFinite(value) || value <= 0) {
+      message = "尺寸需要是大于 0 的数字";
+    } else if (field === "angle" && value > 360) {
+      message = "扇形角度需要在 0 到 360 之间";
+    } else if (field === "innerRadius" && value >= (shapeNumber("outerRadius") ?? Infinity)) {
+      message = "内半径必须小于外半径";
+    } else if (field === "outerRadius" && value <= (shapeNumber("innerRadius") ?? 0)) {
+      message = "外半径必须大于内半径";
+    } else {
+      rounded = round1(value);
+    }
+    if (message) {
+      uiError.value = message;
+      return current === undefined ? "" : String(current);
+    }
+    patchSelected({ [field]: rounded });
+    return String(rounded);
+  }
+
+  function onShapeNumberChange(event: Event, field: ShapeNumberField): void {
+    const input = event.target as HTMLInputElement;
+    const next = setShapeNumber(field, input.value);
+    if (next !== null) input.value = next;
+  }
+
+  function setLineArrow(checked: boolean): void {
+    patchSelected({ arrow: checked });
+  }
+
+  function onLineArrowChange(event: Event): void {
+    setLineArrow((event.target as HTMLInputElement).checked);
+  }
+
+  // ---------- 姿态与过渡 ----------
+  function setPoseX(raw: string): string | null {
+    const data = requireDoc();
+    const current = scene.value;
+    const objectId = selectedObjectId.value;
+    if (!data || !current || !objectId) return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return String(activePose.value?.x ?? 0);
+    const x = round1(clamp(value, 0, current.arena.width));
+    setObjectState(data.doc, data.keyframeId, objectId, { x }, { origin: origin.value });
+    return String(x);
+  }
+
+  function onPoseXChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const next = setPoseX(input.value);
+    if (next !== null) input.value = next;
+  }
+
+  function setPoseY(raw: string): string | null {
+    const data = requireDoc();
+    const current = scene.value;
+    const objectId = selectedObjectId.value;
+    if (!data || !current || !objectId) return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return String(activePose.value?.y ?? 0);
+    const y = round1(clamp(value, 0, current.arena.height));
+    setObjectState(data.doc, data.keyframeId, objectId, { y }, { origin: origin.value });
+    return String(y);
+  }
+
+  function onPoseYChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const next = setPoseY(input.value);
+    if (next !== null) input.value = next;
+  }
+
+  function setPoseRotation(raw: string): string | null {
+    const data = requireDoc();
+    const objectId = selectedObjectId.value;
+    if (!data || !objectId) return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return String(activePose.value?.rotation ?? 0);
+    const rotation = round1(value);
+    setObjectState(data.doc, data.keyframeId, objectId, { rotation }, { origin: origin.value });
+    return String(rotation);
+  }
+
+  function onPoseRotationChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const next = setPoseRotation(input.value);
+    if (next !== null) input.value = next;
+  }
+
+  function setVisible(checked: boolean): void {
+    const data = requireDoc();
+    const objectId = selectedObjectId.value;
+    if (!data || !objectId) return;
+    setObjectState(data.doc, data.keyframeId, objectId, { visible: checked }, { origin: origin.value });
+  }
+
+  function onVisibleChange(event: Event): void {
+    setVisible((event.target as HTMLInputElement).checked);
+  }
+
+  function setTransitionMode(value: string): string {
+    const data = requireDoc();
+    const objectId = selectedObjectId.value;
+    const k = selectedKeyframe.value;
+    if (!data || !objectId || !k || !activeExplicitState.value) return transitionMode.value;
+    if (value === "via") return transitionMode.value;
+    const transition: Transition = value === "linear"
+      ? movementTransition([], activeTransition.value)
+      : { mode: value as "hold" | "cut" };
+    if (setTransition(data.doc, k.id, objectId, transition, { origin: origin.value })) uiError.value = "";
+    return value;
+  }
+
+  function onTransitionChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    select.value = setTransitionMode(select.value);
+  }
+
+  function setTransitionCurve(value: string): string {
+    const data = requireDoc();
+    const objectId = selectedObjectId.value;
+    const k = selectedKeyframe.value;
+    const previous = activeTransition.value;
+    if (!data || !objectId || !k || !activeExplicitState.value || !previous || previous.mode !== "via") {
+      return previous?.curve ?? "polyline";
+    }
+    if (!(TRANSITION_CURVES as readonly string[]).includes(value)) return previous.curve ?? "polyline";
+    const curve = value as TransitionCurve;
+    const transition: Transition = { ...previous };
+    if (curve === "smooth") transition.curve = "smooth";
+    else delete transition.curve;
+    if (setTransition(data.doc, k.id, objectId, transition, { origin: origin.value })) uiError.value = "";
+    return curve;
+  }
+
+  function onTransitionCurveChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    select.value = setTransitionCurve(select.value);
+  }
+
+  function setTransitionEasing(value: string): string {
+    const data = requireDoc();
+    const objectId = selectedObjectId.value;
+    const k = selectedKeyframe.value;
+    const previous = activeTransition.value;
+    if (
+      !data || !objectId || !k || !activeExplicitState.value ||
+      !previous || (previous.mode !== "linear" && previous.mode !== "via")
+    ) {
+      return previous?.easing ?? "linear";
+    }
+    if (!(TRANSITION_EASINGS as readonly string[]).includes(value)) return previous.easing ?? "linear";
+    const easing = value as TransitionEasing;
+    const transition: Transition = { ...previous };
+    if (easing !== "linear") transition.easing = easing;
+    else delete transition.easing;
+    if (setTransition(data.doc, k.id, objectId, transition, { origin: origin.value })) uiError.value = "";
+    return easing;
+  }
+
+  function onTransitionEasingChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    select.value = setTransitionEasing(select.value);
+  }
+
+  async function duplicateSelectedObjects(): Promise<void> {
+    const current = scene.value;
+    if (!current || structureBusy.value) return;
+    const keyframe = selectedKeyframe.value;
+    if (!keyframe) return;
+    const targets = selectedObjects.value;
+    if (targets.length === 0) return;
+    structureBusy.value = true;
+    const createdIds: string[] = [];
+    try {
+      for (const object of targets) {
+        const base = selection.frame.value?.poses[object.id];
+        const sourceX = base?.x ?? current.arena.width / 2;
+        const sourceY = base?.y ?? current.arena.height / 2;
+        const copy = structuredClone(object);
+        copy.id = newId(object.kind === "actor" ? "act" : object.kind === "shape" ? "shp" : "lbl");
+        const pose = {
+          ...(base ?? { rotation: 0 }),
+          x: clamp(round1(sourceX + 12), 0, current.arena.width),
+          y: clamp(round1(sourceY + 12), 0, current.arena.height),
+          rotation: base?.rotation ?? 0,
+          visible: true,
+        };
+        const plan = planAddObject(scene.value ?? current, copy, pose, { keyframeId: keyframe.id });
+        if (!plan.ok) {
+          uiError.value = `不能复制对象：${plan.issues[0]?.message ?? "场景未通过校验"}`;
+          break;
+        }
+        await commitStructure(plan.scene, {
+          type: "add-object",
+          object: copy,
+          pose,
+          keyframeId: keyframe.id,
+        });
+        createdIds.push(copy.id);
+      }
+      if (createdIds.length > 0) {
+        selectObjects(createdIds);
+        uiError.value = "";
+      }
+    } catch (err) {
+      showStructureError(err, "复制对象失败，请稍后重试");
+    } finally {
+      structureBusy.value = false;
+    }
+  }
+
+  function nudgeSelectedObjects(deltaX: number, deltaY: number): void {
+    const current = scene.value;
+    const connection = room.room.value;
+    const keyframe = selectedKeyframe.value;
+    const frame = selection.frame.value;
+    if (!current || !connection || !keyframe || structureBusy.value) return;
+    if (selectedObjectIds.value.length === 0) return;
+    const doc = connection.doc;
+    doc.transact(
+      () => {
+        for (const id of selectedObjectIds.value) {
+          const pose = frame?.poses[id];
+          if (!pose) continue;
+          const x = round1(clamp(pose.x + deltaX, 0, current.arena.width));
+          const y = round1(clamp(pose.y + deltaY, 0, current.arena.height));
+          if (x === pose.x && y === pose.y) continue;
+          setObjectState(doc, keyframe.id, id, { x, y }, { origin: origin.value });
+        }
+      },
+      origin.value,
+    );
+    uiError.value = "";
+  }
+
+  return {
+    newKind,
+    newLabel,
+    newTone,
+    objectAddOpen,
+    addObjectFromForm,
+    addObjectAt,
+    removeSelectedObject,
+    performRemoveObject,
+    patchSelected,
+    setObjectLabel,
+    onLabelChange,
+    setObjectTone,
+    onToneChange,
+    setObjectLayer,
+    onLayerChange,
+    setActorRole,
+    onRoleChange,
+    setActorSize,
+    onSizeChange,
+    setLabelText,
+    onLabelTextChange,
+    setShapeNumber,
+    onShapeNumberChange,
+    setLineArrow,
+    onLineArrowChange,
+    setPoseX,
+    onPoseXChange,
+    setPoseY,
+    onPoseYChange,
+    setPoseRotation,
+    onPoseRotationChange,
+    setVisible,
+    onVisibleChange,
+    setTransitionMode,
+    onTransitionChange,
+    setTransitionCurve,
+    onTransitionCurveChange,
+    setTransitionEasing,
+    onTransitionEasingChange,
+    duplicateSelectedObjects,
+    nudgeSelectedObjects,
+  };
+}

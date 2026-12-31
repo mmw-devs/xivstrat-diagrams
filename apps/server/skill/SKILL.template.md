@@ -104,7 +104,7 @@ curl -sS -H "Authorization: Bearer $SCENE_TOKEN" \
 
 - 坐标原点固定在场地左上角，`x` 向右、`y` 向下，单位与 `arena.width`、`arena.height` 一致；`metersPerUnit` 表示每个逻辑单位对应多少米。
 - `keyframes` 沿时间轴排列。第一帧是初始姿态；之后每帧的 `states` 采用稀疏继承：只写这一帧需要出现或改变的对象，没写的对象沿用上一帧的姿态。状态里 `rotation` 以正上方为 0、顺时针为正，单位为度；`visible` 默认 `true`，第一帧之后要隐藏对象就写 `visible: false`。
-- 每个关键帧可选 `transitions`，键是对象 id，描述该对象从上一关键帧到本关键帧的过渡。`mode` 为 `hold`（默认，保持）、`cut`（到本帧瞬间切换）、`linear`（直线移动）或 `via`（按 `via` 途经点移动）。只有 `linear` 和 `via` 支持可选的 `startAtMs`、`endAtMs`（默认是上一帧时间到本帧时间）；运动过渡期间位置/朝向插值，`visible` 在结束时刻才切换。
+- 每个关键帧可选 `transitions`，键是对象 id，描述该对象从上一关键帧到本关键帧的过渡。`mode` 为 `hold`（默认，保持）、`cut`（到本帧瞬间切换）、`linear`（直线移动）或 `via`（按 `via` 途经点移动）。只有 `via` 支持可选的 `curve`（`polyline` 默认折线，`smooth` 向心 Catmull-Rom 平滑曲线）；只有 `linear` 和 `via` 支持可选的 `easing`（`linear` / `ease-in` / `ease-out` / `ease-in-out`）以及 `startAtMs`、`endAtMs`（默认是上一帧时间到本帧时间）；运动过渡期间位置/朝向插值，`visible` 在结束时刻才切换。
 - `steps` 是挂在时间轴上的攻略步骤，同一个时刻可以有多步。
 - 校验是严格的：不接受未知字段（例如对象的 `x`、`y` 必须写在关键帧的 `states` 里，而不是对象定义上）；不要修改 `version`。
 

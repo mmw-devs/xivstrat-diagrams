@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { createRenderer, nextTick } from "vue";
+import { useEditor, type EditorContext } from "../src/composables/useEditor.ts";
+
+const { createApp } = createRenderer({
+  insert() {}, remove() {}, patchProp() {}, setText() {}, setElementText() {},
+  createElement: () => ({}), createComment: () => ({}), createText: () => ({}),
+  parentNode: () => null, nextSibling: () => null,
+});
+
+function mockBrowser(t: TestContext) {
+  const cache = new Map<string, string>();
+  const sessionStorage = {
+    getItem: (key: string) => cache.get(key) ?? null,
+    setItem: (key: string, value: string) => cache.set(key, value),
+  };
+  const browser = Object.assign(new EventTarget(), {
+    sessionStorage, location: { hash: "" }, clearTimeout, clearInterval,
+  });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: browser });
+  t.after(() => { Reflect.deleteProperty(globalThis, "window"); });
+}
+
+async function mountLocal() {
+  let editor!: EditorContext;
+  const app = createApp({
+    setup() {
+      editor = useEditor("");
+      return () => null;
+    },
+  });
+  app.mount({});
+  await nextTick();
+  return { editor, unmount: () => app.unmount() };
+}
+
+test("拆分后的领域动作支持无 DOM Event 的类型化调用与校验", async (t) => {
+  mockBrowser(t);
+  const { editor, unmount } = await mountLocal();
+
+  // 场景标题
+  assert.equal(editor.setSceneTitle("  测试标题  "), "测试标题");
+  assert.equal(editor.scene.value?.title, "测试标题");
+
+  // 对象层级合法与非法校验
+  assert.equal(editor.setObjectLayer("15"), "15");
+  assert.equal(editor.selectedObject.value?.layer, 15);
+  assert.equal(editor.setObjectLayer("1000"), "15");
+  assert.match(editor.uiError.value, /层级/);
+  assert.equal(editor.selectedObject.value?.layer, 15);
+
+  // 形状尺寸校验（环形内外半径约束）
+  assert.ok(await editor.addObjectAt("ring", 100, 120));
+  assert.equal(editor.setShapeNumber("innerRadius", "90"), "40");
+  assert.match(editor.uiError.value, /内半径/);
+  assert.equal(editor.setShapeNumber("outerRadius", "120"), "120");
+  assert.equal(editor.shapeNumber("outerRadius"), 120);
+
+  // 姿态坐标边界裁剪
+  assert.equal(editor.setPoseX("9999"), String(editor.scene.value!.arena.width));
+  assert.equal(editor.setPoseY("-50"), "0");
+  assert.equal(editor.activePose.value?.x, editor.scene.value!.arena.width);
+  assert.equal(editor.activePose.value?.y, 0);
+
+  // 关键帧时间修改
+  const second = editor.sortedKeyframes.value[1]!;
+  editor.selectKeyframe(second.id);
+  const nextTime = await editor.setKeyframeTime(String(second.atMs + 200));
+  assert.equal(nextTime, String(second.atMs + 200));
+  assert.equal(editor.selectedKeyframe.value?.atMs, second.atMs + 200);
+
+  // 步骤标题校验与修改
+  await editor.addNewStep();
+  const step = editor.steps.value.at(-1)!;
+  assert.equal(editor.setStepTitle(step.id, "   ", step.title), step.title);
+  assert.match(editor.uiError.value, /步骤标题/);
+  assert.equal(editor.setStepTitle(step.id, "  分散  ", step.title), "分散");
+  assert.equal(editor.steps.value.at(-1)?.title, "分散");
+
+  unmount();
+});

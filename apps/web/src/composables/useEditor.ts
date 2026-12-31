@@ -1,7 +1,8 @@
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, watch } from "vue";
 import { useSceneRoom } from "./useSceneRoom";
 import { useEditorSelection } from "./useEditorSelection";
 import { useEditorActions } from "./useEditorActions";
+import { useCanvasMode } from "./useCanvasMode";
 import { useCanvasDrag } from "./useCanvasDrag";
 import { usePathEditor } from "./usePathEditor";
 import { round1 } from "./utils";
@@ -9,10 +10,10 @@ import { round1 } from "./utils";
 export function useEditor(id: string) {
   const room = useSceneRoom(id);
   const selection = useEditorSelection(room.scene, room.uiError);
+  const canvasMode = useCanvasMode();
   const actions = useEditorActions(id, room, selection);
-  const drag = useCanvasDrag(room, selection);
-  const previewing = ref(false);
-  const path = usePathEditor(room, selection, previewing);
+  const drag = useCanvasDrag(room, selection, canvasMode);
+  const path = usePathEditor(room, selection, canvasMode);
 
   // 在线协作只广播当前所在关键帧和选中的对象，不广播播放进度。
   watch(
@@ -38,12 +39,13 @@ export function useEditor(id: string) {
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    if (previewing.value || isTypingTarget(event.target) || document.querySelector("dialog[open]")) return;
+    const modeKind = canvasMode.mode.value.kind;
+    if (modeKind === "preview" || isTypingTarget(event.target) || document.querySelector("dialog[open]")) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
 
     if (event.key === "Escape") {
-      if (path.editing) {
+      if (modeKind === "path-edit") {
         path.finish();
         event.preventDefault();
       } else if (actions.pendingDelete.value) {
@@ -68,7 +70,9 @@ export function useEditor(id: string) {
 
     if (!room.scene.value) return;
 
-    if (path.editing) {
+    if (modeKind === "dragging-objects" || modeKind === "marquee") return;
+
+    if (modeKind === "path-edit") {
       if (mod || event.altKey) return;
       const step = event.shiftKey ? 10 : 1;
       if (event.key === "Delete" || event.key === "Backspace") path.remove();
@@ -121,7 +125,8 @@ export function useEditor(id: string) {
     ...selection,
     ...actions,
     ...drag,
-    previewing,
+    canvasMode,
+    previewing: canvasMode.previewing,
     path,
     round1,
   };

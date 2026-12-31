@@ -194,9 +194,69 @@ test("过渡语义校验", () => {
   );
   assert.ok(
     failingCodes(
+      mutated(
+        (scene) => (scene.keyframes[2].transitions.a = { mode: "linear", curve: "smooth" }),
+      ),
+    ).includes("curve-mode-mismatch"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated(
+        (scene) => (scene.keyframes[2].transitions.a = { mode: "hold", easing: "ease-in-out" }),
+      ),
+    ).includes("easing-not-supported"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated(
+        (scene) => (scene.keyframes[2].transitions.a = { mode: "cut", easing: "ease-out" }),
+      ),
+    ).includes("easing-not-supported"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated(
+        (scene) =>
+          (scene.keyframes[2].transitions.a = {
+            mode: "via",
+            via: [[10, 10]],
+            curve: "bezier",
+          }),
+      ),
+    ).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated(
+        (scene) => (scene.keyframes[2].transitions.a = { mode: "linear", easing: "bounce" }),
+      ),
+    ).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(
       mutated((scene) => (scene.keyframes[0].transitions = { a: { mode: "hold" } })),
     ).includes("first-keyframe-transition"),
   );
+});
+
+test("平滑曲线与缓动过渡可以通过校验", () => {
+  const scene = parseScene(
+    mutated((s) => {
+      s.keyframes[2].transitions.a = {
+        mode: "via",
+        via: [[60, 20], [120, 100]],
+        curve: "smooth",
+        easing: "ease-in-out",
+      };
+      s.keyframes[2].transitions.b = {
+        mode: "linear",
+        easing: "ease-out",
+      };
+    }),
+  );
+  assert.equal(scene.keyframes[2]?.transitions?.a?.curve, "smooth");
+  assert.equal(scene.keyframes[2]?.transitions?.a?.easing, "ease-in-out");
+  assert.equal(scene.keyframes[2]?.transitions?.b?.easing, "ease-out");
 });
 
 test("步骤校验", () => {

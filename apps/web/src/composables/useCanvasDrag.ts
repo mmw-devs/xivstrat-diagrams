@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import { setObjectState } from "@xivstrat/diagram-editor";
 import type { SceneRoom } from "./useSceneRoom";
 import type { EditorSelection } from "./useEditorSelection";
+import type { CanvasModeState } from "./useCanvasMode";
 import { clamp, round1 } from "./utils";
 import { moveOffset, type DragItem } from "../gridSnap";
 
@@ -14,8 +15,8 @@ interface MarqueeRect {
 
 type DragMode = "move" | "marquee" | null;
 
-export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
-  const dragging = ref(false);
+export function useCanvasDrag(room: SceneRoom, selection: EditorSelection, canvasMode: CanvasModeState) {
+  const dragging = canvasMode.isDragging;
   const snapEnabled = ref(false);
   const shouldSnap = (event: MouseEvent) => snapEnabled.value && !event.altKey;
   const marqueeRect = ref<MarqueeRect | null>(null);
@@ -192,7 +193,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
 
   function onCanvasPointerDown(event: PointerEvent): void {
     if (event.button !== 0 || mode || !event.isPrimary) return;
-    if (!canDrag.value) return;
+    if (!canDrag.value || !canvasMode.isIdle.value) return;
     const point = pointerToArena(event);
     if (!point) return;
     const stage = event.currentTarget as HTMLElement;
@@ -209,7 +210,6 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
         selection.selectObject(hitId, { additive: true });
         if (!selection.selectedObjectIds.value.includes(hitId)) {
           mode = null;
-          dragging.value = false;
           releaseCapture(stage, event.pointerId);
           return;
         }
@@ -223,14 +223,13 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
           return pose && pose.visible ? { id, startX: pose.x, startY: pose.y } : null;
         })
         .filter((item): item is DragItem => !!item);
-      if (moveItems.length === 0) {
+      if (moveItems.length === 0 || !canvasMode.startObjectDrag(event.pointerId, hitId)) {
         mode = null;
         releaseCapture(stage, event.pointerId);
         return;
       }
       moveStart = point;
       mode = "move";
-      dragging.value = true;
       event.preventDefault();
       return;
     }
@@ -240,8 +239,12 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     marqueeStart = point;
     marqueeCurrent = point;
     marqueeRect.value = null;
+    if (!canvasMode.startMarquee(event.pointerId)) {
+      mode = null;
+      releaseCapture(stage, event.pointerId);
+      return;
+    }
     mode = "marquee";
-    dragging.value = true;
     event.preventDefault();
   }
 
@@ -280,7 +283,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     const currentMode = mode;
     const wasMoved = moved;
     mode = null;
-    dragging.value = false;
+    canvasMode.finishGesture();
     releaseCapture(event.currentTarget as HTMLElement, event.pointerId);
 
     if (currentMode === "move") {

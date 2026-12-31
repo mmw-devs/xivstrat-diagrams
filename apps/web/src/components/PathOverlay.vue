@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
-import type { Point } from "@xivstrat/diagram-core";
+import { buildRoutePolyline, type Point } from "@xivstrat/diagram-core";
 import { useEditorContext } from "../composables/editorContext";
 import { clamp, round1 } from "../composables/utils";
 import { MAX_WAYPOINTS, simplifyStroke } from "../pathGeometry";
@@ -15,7 +15,9 @@ const end = computed(() => preview.value?.end ?? path.segment?.end);
 const points = computed(() => path.segment && end.value ? [path.segment.start, ...via.value, end.value] : []);
 const sameEnds = computed(() => path.segment && end.value &&
   path.segment.start[0] === end.value[0] && path.segment.start[1] === end.value[1]);
-const line = computed(() => points.value.map((point) => point.join(",")).join(" "));
+const line = computed(() =>
+  buildRoutePolyline(points.value, path.curve).map((point) => point.join(",")).join(" "),
+);
 
 interface Gesture {
   pointer: number;

@@ -15,14 +15,26 @@ export type {
   Step,
   Tone,
   Transition,
+  TransitionCurve,
+  TransitionEasing,
 } from "./schema.ts";
+export {
+  applyEasing,
+  buildRoutePolyline,
+  sampleTransitionPolyline,
+  travelPolyline,
+  travelRoute,
+} from "./path.ts";
 export {
   findActiveStepIndex,
   getSceneDuration,
   resolveKeyframePoses,
+  sampleObjectTrajectory,
   sampleScene,
   type Pose,
   type SampledFrame,
+  type TrajectoryPoint,
+  type TrajectorySegment,
 } from "./sample.ts";
 export {
   TONE_STYLES,

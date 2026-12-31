@@ -17,6 +17,8 @@ export const SCENE_RULES = {
   "transition-without-state": "某帧为对象声明过渡时，该帧的 `states` 必须同时写出这个对象的目标状态。",
   "via-mode-mismatch": "只有 `mode: \"via\"` 的过渡可以携带 `via`。",
   "via-required": "`mode: \"via\"` 的过渡至少需要一个途经点。",
+  "curve-mode-mismatch": "只有 `mode: \"via\"` 的过渡可以设置 `curve`。",
+  "easing-not-supported": "`hold` 和 `cut` 过渡不能设置 `easing`。",
   "timing-not-supported": "`hold` 和 `cut` 过渡不能设置 `startAtMs` 或 `endAtMs`。",
   "transition-start-range": "`linear`/`via` 的起点必须在上一关键帧时间（含）到当前关键帧时间（不含）之间。",
   "transition-end-range": "`linear`/`via` 的终点必须在上一关键帧时间（不含）到当前关键帧时间（含）之间。",
@@ -185,12 +187,18 @@ function semanticIssues(scene: Scene): Issue[] {
       if (transition.mode !== "via" && transition.via !== undefined) {
         fail("via-mode-mismatch", `对象 ${objectId} 的过渡只有 mode 为 via 时才能携带 via`, path);
       }
+      if (transition.mode !== "via" && transition.curve !== undefined) {
+        fail("curve-mode-mismatch", `对象 ${objectId} 的过渡只有 mode 为 via 时才能设置 curve`, path);
+      }
       if (transition.mode === "via" && (!transition.via || transition.via.length === 0)) {
         fail("via-required", `对象 ${objectId} 的 via 过渡至少需要一个途经点`, path);
       }
       if (transition.mode !== "linear" && transition.mode !== "via") {
         if (transition.startAtMs !== undefined || transition.endAtMs !== undefined) {
           fail("timing-not-supported", `对象 ${objectId} 的 ${transition.mode} 过渡不支持设置起止时间`, path);
+        }
+        if (transition.easing !== undefined) {
+          fail("easing-not-supported", `对象 ${objectId} 的 ${transition.mode} 过渡不支持设置 easing`, path);
         }
         continue;
       }

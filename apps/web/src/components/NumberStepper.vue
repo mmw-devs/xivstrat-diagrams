@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
-import { clamp } from "../composables/utils";
+import { nextTick, ref, watch } from "vue";
 
 const props = withDefaults(
   defineProps<{
@@ -19,17 +18,25 @@ const emit = defineEmits<{ change: [value: string] }>();
 const text = ref("");
 const inputRef = ref<HTMLInputElement | null>(null);
 
+function formatPropValue(value: number | string): string {
+  return value === undefined || value === null || value === "" ? "" : String(value);
+}
+
 watch(
   () => props.value,
   (value) => {
-    text.value = value === undefined || value === null || value === "" ? "" : String(value);
+    text.value = formatPropValue(value);
   },
   { immediate: true },
 );
 
-function emitChange(value: string): void {
+async function emitChange(value: string): Promise<void> {
   text.value = value;
   emit("change", value);
+  await nextTick();
+  // 校验拒绝后外部 props.value 不变，自动回显有效值。
+  const expected = formatPropValue(props.value);
+  if (text.value !== expected) text.value = expected;
 }
 
 function onInputChange(event: Event): void {

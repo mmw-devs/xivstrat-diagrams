@@ -17,6 +17,7 @@ const {
   isFirstKeyframe,
   activePose,
   activeExplicitState,
+  activeTransition,
   path,
   transitionMode,
   canEditTransition,
@@ -29,19 +30,20 @@ const {
   removeSelectedObject,
   duplicateSelectedObjects,
   structureBusy,
+  setObjectLayer,
+  setActorSize,
+  setShapeNumber,
+  setPoseX,
+  setPoseY,
+  setPoseRotation,
   onLabelChange,
-  onToneChange,
-  onLayerChange,
   onRoleChange,
-  onSizeChange,
   onLabelTextChange,
-  onShapeNumberChange,
   onLineArrowChange,
-  onPoseXChange,
-  onPoseYChange,
-  onPoseRotationChange,
   onVisibleChange,
   onTransitionChange,
+  onTransitionCurveChange,
+  onTransitionEasingChange,
 } = editor;
 
 const actorIcons = computed(() =>
@@ -58,11 +60,6 @@ function changeTransition(event: Event) {
   }
   path.finish();
   onTransitionChange(event);
-}
-
-/** 复用按 Event 读取输入值的处理器：把步进组件回调的值包成带 target.value 的事件对象。 */
-function inputEvent(value: string): Event {
-  return { target: { value } } as unknown as Event;
 }
 </script>
 
@@ -123,7 +120,7 @@ function inputEvent(value: string): Event {
         :max="999"
         :step="1"
         placeholder="自动"
-        @change="onLayerChange(inputEvent($event))"
+        @change="setObjectLayer($event)"
       />
     </label>
 
@@ -141,7 +138,7 @@ function inputEvent(value: string): Event {
           :min="1"
           :step="5"
           placeholder="使用默认尺寸"
-          @change="onSizeChange(inputEvent($event))"
+          @change="setActorSize($event)"
         />
       </label>
     </template>
@@ -161,7 +158,7 @@ function inputEvent(value: string): Event {
             :value="shapeNumber('radius') ?? ''"
             :min="1"
             :step="5"
-            @change="onShapeNumberChange(inputEvent($event), 'radius')"
+            @change="setShapeNumber('radius', $event)"
           />
         </label>
       </template>
@@ -173,7 +170,7 @@ function inputEvent(value: string): Event {
               :value="shapeNumber('innerRadius') ?? ''"
               :min="1"
               :step="5"
-              @change="onShapeNumberChange(inputEvent($event), 'innerRadius')"
+              @change="setShapeNumber('innerRadius', $event)"
             />
           </label>
           <label class="field">
@@ -182,7 +179,7 @@ function inputEvent(value: string): Event {
               :value="shapeNumber('outerRadius') ?? ''"
               :min="1"
               :step="5"
-              @change="onShapeNumberChange(inputEvent($event), 'outerRadius')"
+              @change="setShapeNumber('outerRadius', $event)"
             />
           </label>
         </div>
@@ -195,7 +192,7 @@ function inputEvent(value: string): Event {
               :value="shapeNumber('radius') ?? ''"
               :min="1"
               :step="5"
-              @change="onShapeNumberChange(inputEvent($event), 'radius')"
+              @change="setShapeNumber('radius', $event)"
             />
           </label>
           <label class="field">
@@ -205,7 +202,7 @@ function inputEvent(value: string): Event {
               :min="1"
               :max="360"
               :step="15"
-              @change="onShapeNumberChange(inputEvent($event), 'angle')"
+              @change="setShapeNumber('angle', $event)"
             />
           </label>
         </div>
@@ -218,7 +215,7 @@ function inputEvent(value: string): Event {
               :value="shapeNumber('length') ?? ''"
               :min="1"
               :step="5"
-              @change="onShapeNumberChange(inputEvent($event), 'length')"
+              @change="setShapeNumber('length', $event)"
             />
           </label>
           <label class="field">
@@ -227,7 +224,7 @@ function inputEvent(value: string): Event {
               :value="shapeNumber('width') ?? ''"
               :min="1"
               :step="1"
-              @change="onShapeNumberChange(inputEvent($event), 'width')"
+              @change="setShapeNumber('width', $event)"
             />
           </label>
         </div>
@@ -251,7 +248,7 @@ function inputEvent(value: string): Event {
             :min="0"
             :max="scene?.arena.width"
             :step="1"
-            @change="onPoseXChange(inputEvent($event))"
+            @change="setPoseX($event)"
           />
         </label>
         <label class="field">
@@ -261,7 +258,7 @@ function inputEvent(value: string): Event {
             :min="0"
             :max="scene?.arena.height"
             :step="1"
-            @change="onPoseYChange(inputEvent($event))"
+            @change="setPoseY($event)"
           />
         </label>
         <label class="field">
@@ -269,7 +266,7 @@ function inputEvent(value: string): Event {
           <NumberStepper
             :value="round1(activePose.rotation)"
             :step="15"
-            @change="onPoseRotationChange(inputEvent($event))"
+            @change="setPoseRotation($event)"
           />
         </label>
         <label class="field-row" style="align-self: end; padding-bottom: 6px;">
@@ -287,6 +284,24 @@ function inputEvent(value: string): Event {
           <option value="via" :disabled="!!path.unavailable">自定义路径（via）</option>
         </select>
       </label>
+      <div v-if="canEditTransition && (transitionMode === 'linear' || transitionMode === 'via')" class="two-col">
+        <label class="field">
+          速度曲线
+          <select class="input" :value="activeTransition?.easing ?? 'linear'" @change="onTransitionEasingChange">
+            <option value="linear">匀速（linear）</option>
+            <option value="ease-in">缓入（ease-in）</option>
+            <option value="ease-out">缓出（ease-out）</option>
+            <option value="ease-in-out">缓入缓出（ease-in-out）</option>
+          </select>
+        </label>
+        <label v-if="transitionMode === 'via'" class="field">
+          路径形态
+          <select class="input" :value="activeTransition?.curve ?? 'polyline'" @change="onTransitionCurveChange">
+            <option value="polyline">折线（polyline）</option>
+            <option value="smooth">平滑曲线（smooth）</option>
+          </select>
+        </label>
+      </div>
       <p v-if="isFirstKeyframe" class="muted">首帧没有入场过渡。绘制路径将编辑到下一帧的移动。</p>
       <p v-else-if="!activeExplicitState" class="muted">当前沿用上一帧的位置，绘制路径时会自动补齐本帧坐标。</p>
       <p v-else-if="transitionMode === 'via'" class="muted">切换到其他过渡会移除本段的途经点。</p>
