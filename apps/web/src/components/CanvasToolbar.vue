@@ -75,7 +75,7 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
 </script>
 
 <template>
-  <div class="canvas-bar" :class="{ 'path-bar': routing }">
+  <div class="canvas-bar glass-bar" data-panel-id="toolbar" :class="{ 'path-bar': routing }">
     <template v-if="routing && path.segment">
       <span class="route-info" :title="selectedObject ? objectDisplay(selectedObject) : undefined">
         <b v-if="selectedObject">{{ objectDisplay(selectedObject) }}</b>
@@ -148,7 +148,17 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
 </template>
 
 <style scoped>
-.canvas-bar { display: flex; align-items: center; flex: none; min-height: 46px; padding: 0 12px; gap: 4px; background: #f6f2e8; border-bottom: 1px solid var(--border); }
+.canvas-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 42px;
+  padding: 4px 10px;
+  gap: 4px;
+}
 .frame-nav { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
 .nav-btn { min-width: 28px; min-height: 28px; padding: 4px; }
 .frame-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--accent-strong); min-width: 0; max-width: 16em; }
@@ -158,10 +168,10 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
 .snap-toggle[aria-pressed=true], .trail-toggle[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
 .curve-active { color: var(--accent-strong); background: var(--accent-soft); font-weight: 600; }
 .path-entry { color: var(--accent-strong); border-color: var(--accent-border); }
-.path-bar { height: 47px; gap: 6px; }
+.path-bar { min-height: 42px; gap: 6px; }
 .route-info { display: flex; gap: 8px; align-items: center; white-space: nowrap; font-size: 12px; color: var(--muted); margin-right: 8px; min-width: 0; }
 .route-info b { font-size: 13px; color: var(--accent-strong); max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
-.path-tools { display: flex; padding: 2px; background: #e7e3d9; border-radius: 7px; }
+.path-tools { display: flex; padding: 2px; background: rgba(231, 227, 217, 0.72); border-radius: 9px; }
 .path-tools .btn[aria-pressed=true] { background: var(--surface); color: var(--accent-strong); font-weight: 600; box-shadow: 0 1px 3px #291e1821; }
 @container (max-width: 570px) {
   .route-info { display: none; }

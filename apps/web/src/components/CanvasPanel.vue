@@ -47,6 +47,7 @@ const {
 } = editor;
 
 const stageAreaRef = ref<HTMLElement | null>(null);
+const safeBoxRef = ref<HTMLElement | null>(null);
 const stageRef = ref<HTMLElement | null>(null);
 const assetDragOver = ref(false);
 // 策略 A：编辑器默认只显示选中对象的运动尾迹，播放中自动切为全员短拖尾。
@@ -120,9 +121,9 @@ function onStageWheel(event: WheelEvent): void {
   contextMenu.closeMenu();
   if (!(event.ctrlKey || event.metaKey)) return;
   event.preventDefault();
-  const area = stageAreaRef.value;
-  if (!area) return;
-  const rect = area.getBoundingClientRect();
+  const anchor = safeBoxRef.value ?? stageAreaRef.value;
+  if (!anchor) return;
+  const rect = anchor.getBoundingClientRect();
   const offsetX = event.clientX - (rect.left + rect.width / 2);
   const offsetY = event.clientY - (rect.top + rect.height / 2);
   const factor = Math.exp(-event.deltaY * 0.002);
@@ -207,18 +208,6 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
 
 <template>
   <section class="canvas-column" :class="{ 'no-grid': !grid }">
-    <CanvasToolbar
-      :focused="focused"
-      :grid="grid"
-      :routing="routing"
-      :trail-mode="trailMode"
-      :effective-trail-mode="effectiveTrailMode"
-      :editable="isOnKeyframe"
-      @focus-mode="emit('focusMode')"
-      @toggle-grid="toggleGrid"
-      @toggle-snap="toggleSnap"
-      @cycle-trail="cycleTrailMode"
-    />
     <div
       ref="stageAreaRef"
       class="stage-area"
@@ -230,67 +219,134 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
       @pointercancel="onPanPointerUp"
       @lostpointercapture="onPanPointerUp"
     >
-      <div class="stage-host" :style="stageHostStyle">
-        <div
-          ref="stageRef"
-          class="editor-stage"
-          :class="{ dragging, routing, playing: playback.playing.value, 'no-drag': !canDrag && !playback.playing.value, 'asset-over': assetDragOver }"
-          @dragover.prevent="onAssetDragOver"
-          @dragleave="assetDragOver = false"
-          @drop.prevent="onAssetDrop"
-          @pointerdown="onCanvasPointerDown"
-          @pointermove="onCanvasPointerMove"
-          @pointerup="onCanvasPointerUp"
-          @pointercancel="onCanvasPointerUp"
-          @lostpointercapture="onCanvasPointerUp"
-          @pointerleave="onCanvasPointerLeave"
-          @contextmenu.prevent="onCanvasContextMenu"
-        >
-          <SceneStage
-            v-if="scene && playback.displayFrame.value"
-            :scene="scene"
-            :frame="playback.displayFrame.value"
-            :time-ms="playback.displayTimeMs.value"
-            :show-grid="grid"
-            :show-snap-grid="snapEnabled && canInteract"
-            :grid-divisions="GRID_DIVISIONS"
-            :trail-mode="effectiveTrailMode"
-            :selected-ids="canInteract ? selectedObjectIds : []"
-            :primary-selected-id="canInteract ? selectedObjectId : ''"
-            :zoom="viewport.zoom.value"
+      <div ref="safeBoxRef" class="stage-safe-box">
+        <div class="stage-host" :style="stageHostStyle">
+          <div
+            ref="stageRef"
+            class="editor-stage"
+            :class="{ dragging, routing, playing: playback.playing.value, 'no-drag': !canDrag && !playback.playing.value, 'asset-over': assetDragOver }"
+            @dragover.prevent="onAssetDragOver"
+            @dragleave="assetDragOver = false"
+            @drop.prevent="onAssetDrop"
+            @pointerdown="onCanvasPointerDown"
+            @pointermove="onCanvasPointerMove"
+            @pointerup="onCanvasPointerUp"
+            @pointercancel="onCanvasPointerUp"
+            @lostpointercapture="onCanvasPointerUp"
+            @pointerleave="onCanvasPointerLeave"
+            @contextmenu.prevent="onCanvasContextMenu"
+          >
+            <SceneStage
+              v-if="scene && playback.displayFrame.value"
+              :scene="scene"
+              :frame="playback.displayFrame.value"
+              :time-ms="playback.displayTimeMs.value"
+              :show-grid="grid"
+              :show-snap-grid="snapEnabled && canInteract"
+              :grid-divisions="GRID_DIVISIONS"
+              :trail-mode="effectiveTrailMode"
+              :selected-ids="canInteract ? selectedObjectIds : []"
+              :primary-selected-id="canInteract ? selectedObjectId : ''"
+              :zoom="viewport.zoom.value"
+            />
+          </div>
+          <RemotePresenceLayer
+            v-if="isOnKeyframe"
+            :stage-element="stageRef"
+            :show-player="false"
+            :same-frame-editors="sameFrameEditors"
           />
+          <TransformOverlay v-if="isOnKeyframe && !routing" />
+          <PathOverlay v-if="routing" />
+          <div
+            v-if="marqueeRect"
+            class="marquee"
+            :style="{
+              left: marqueeRect.leftPct + '%',
+              top: marqueeRect.topPct + '%',
+              width: marqueeRect.widthPct + '%',
+              height: marqueeRect.heightPct + '%',
+            }"
+          ></div>
         </div>
-        <RemotePresenceLayer
-          v-if="isOnKeyframe"
-          :stage-element="stageRef"
-          :show-player="false"
-          :same-frame-editors="sameFrameEditors"
-        />
-        <TransformOverlay v-if="isOnKeyframe && !routing" />
-        <PathOverlay v-if="routing" />
-        <div
-          v-if="marqueeRect"
-          class="marquee"
-          :style="{
-            left: marqueeRect.leftPct + '%',
-            top: marqueeRect.topPct + '%',
-            width: marqueeRect.widthPct + '%',
-            height: marqueeRect.heightPct + '%',
-          }"
-        ></div>
       </div>
     </div>
-    <CanvasStatusBar :same-frame-editor-count="sameFrameEditors.length" />
-    <TimelinePanel />
+
+    <div class="floating-top-slot">
+      <CanvasToolbar
+        :focused="focused"
+        :grid="grid"
+        :routing="routing"
+        :trail-mode="trailMode"
+        :effective-trail-mode="effectiveTrailMode"
+        :editable="isOnKeyframe"
+        @focus-mode="emit('focusMode')"
+        @toggle-grid="toggleGrid"
+        @toggle-snap="toggleSnap"
+        @cycle-trail="cycleTrailMode"
+      />
+    </div>
+
+    <div class="floating-bottom-slot">
+      <CanvasStatusBar :same-frame-editor-count="sameFrameEditors.length" />
+      <TimelinePanel />
+    </div>
   </section>
 </template>
 
 <style scoped>
-.canvas-column { container-type: inline-size; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.stage-area { flex: 1 1 0; min-height: 0; container-type: size; display: flex; align-items: center; justify-content: center; overflow: hidden; margin: 20px 20px 0; }
+.canvas-column {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.stage-area {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding:
+    calc(var(--dock-top, 62px) + var(--dock-gap, 12px))
+    calc(var(--dock-right, 0px) + var(--dock-gap, 12px) * 2)
+    calc(var(--dock-bottom, 220px) + var(--dock-gap, 12px))
+    calc(var(--dock-left, 0px) + var(--dock-gap, 12px) * 2);
+}
+.stage-safe-box {
+  width: 100%;
+  height: 100%;
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
 .stage-area.space-pan { cursor: grab; }
 .stage-area.panning { cursor: grabbing; }
 .stage-host { position: relative; width: min(100cqw, calc(100cqh * var(--arena-ratio))); aspect-ratio: var(--arena-ratio); max-width: 100%; max-height: 100%; flex: 0 0 auto; transform-origin: center center; }
+.floating-top-slot {
+  position: absolute;
+  top: var(--dock-gap, 12px);
+  left: calc(var(--dock-left, 0px) + var(--dock-gap, 12px) * 2);
+  right: calc(var(--dock-right, 0px) + var(--dock-gap, 12px) * 2);
+  z-index: 25;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  container-type: inline-size;
+}
+.floating-bottom-slot {
+  position: absolute;
+  bottom: var(--dock-gap, 12px);
+  left: calc(var(--dock-left, 0px) + var(--dock-gap, 12px) * 2);
+  right: calc(var(--dock-right, 0px) + var(--dock-gap, 12px) * 2);
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
 .editor-stage { position: relative; width: 100%; height: 100%; cursor: crosshair; touch-action: none; user-select: none; }
 .editor-stage :deep(g[data-id]) { cursor: grab; }
 .editor-stage.playing :deep(g[data-id]) { cursor: pointer; }
@@ -299,14 +355,34 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
 .editor-stage.dragging, .editor-stage.dragging :deep(g) { cursor: grabbing; }
 .editor-stage.no-drag { cursor: default; }
 .editor-stage.asset-over { outline: 3px dashed var(--accent); outline-offset: 2px; }
-.stage-area.routing { margin: 16px 18px 11px; overflow: visible; }
 .editor-stage.routing :deep(g[data-id]:not(.is-selected)) { opacity: .55; }
 .marquee { position: absolute; border: 1px dashed #2563eb; background: rgba(37, 99, 235, 0.12); pointer-events: none; }
 @media (max-width: 920px) {
-  .stage-area.routing { margin-inline: 14px; }
-  .stage-area { margin: 10px 10px 0; }
+  .canvas-column {
+    position: relative;
+    inset: auto;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .floating-top-slot {
+    order: -1;
+    position: static;
+    padding: 8px 8px 0;
+  }
+  .stage-area {
+    position: relative;
+    inset: auto;
+    flex: 1 1 0;
+    min-height: 0;
+    padding: 8px 10px;
+  }
+  .floating-bottom-slot {
+    position: static;
+    padding: 0 8px;
+  }
 }
 @media (max-height: 540px) {
-  .stage-area { margin: 6px; }
+  .stage-area { padding: 6px; }
 }
 </style>

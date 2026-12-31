@@ -119,7 +119,7 @@ function onDragStart(item: AssetItem, event: DragEvent): void {
 </template>
 
 <style scoped>
-.asset-panel { border-bottom: 1px solid var(--border); padding: 12px 14px 16px; }
+.asset-panel { border-bottom: 1px solid var(--paper-border); padding: 12px 14px 16px; }
 .asset-hint { font-size: 11px; }
 .asset-group + .asset-group { margin-top: 10px; }
 .asset-group h3 { display: flex; gap: 8px; align-items: center; margin-bottom: 5px; font-size: 12px; color: var(--muted); font-weight: 500; }

@@ -337,7 +337,7 @@ function changeTransition(event: Event) {
 .route-action { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); }
 .multi-hint { margin: 0 0 6px; font-size: 12px; }
 .details-box, .pose-box { display: flex; flex-direction: column; gap: 12px; }
-.pose-box { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 4px; }
+.pose-box { border-top: 1px solid var(--paper-border); padding-top: 16px; margin-top: 4px; }
 .pose-grid, .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .panel-head { margin-bottom: 0; }
 .panel-head h3 { font-size: 14px; }
@@ -348,7 +348,7 @@ function changeTransition(event: Event) {
 .pose-badge-live { color: var(--accent-strong); font-weight: 500; }
 .field-label { display: block; color: var(--muted); margin-bottom: 5px; font-size: 12px; }
 .tone-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; }
-.tone-chip { display: flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--border); border-radius: 5px; background: #fffef9; padding: 5px 0; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.tone-chip { display: flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--paper-border); border-radius: 7px; background: rgba(255, 254, 249, 0.72); padding: 5px 0; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .tone-chip:hover { border-color: var(--accent-border); }
 .tone-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
 .tone-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }

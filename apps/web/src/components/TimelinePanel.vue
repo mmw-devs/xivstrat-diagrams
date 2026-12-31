@@ -250,8 +250,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="timeline-card">
-    <div class="timeline-head">
+  <div class="timeline-card glass-surface" data-panel-id="timeline">
+    <div class="timeline-head" data-panel-handle="timeline">
+      <span class="panel-grip timeline-grip" aria-hidden="true"></span>
       <button
         class="btn primary icon preview"
         type="button"
@@ -508,13 +509,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .timeline-card {
-  border-top: 1px solid var(--border);
-  background: var(--surface);
+  pointer-events: auto;
+  width: 100%;
+  max-width: 960px;
   padding: 9px 16px 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
+.timeline-grip { margin-right: 2px; }
 .timeline-head {
   display: flex;
   align-items: center;
@@ -843,11 +846,7 @@ onBeforeUnmount(() => {
   padding: 6px 8px;
 }
 
-@media (max-width: 640px) {
-  .timeline-card { padding: 8px 10px; }
-  .step-pill-title, .caption-desc { display: none; }
-  .step-pill { padding-right: 3px; }
-  .scrub-banner {
+.scrub-banner {
   flex-wrap: wrap;
 }
 .scrub-hint {
@@ -856,7 +855,12 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.frame-inspector { flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .timeline-card { padding: 8px 10px; border-radius: 14px; }
+  .timeline-grip { display: none; }
+  .step-pill-title, .caption-desc { display: none; }
+  .step-pill { padding-right: 3px; }
+  .frame-inspector { flex-wrap: wrap; }
   .time-field { margin-left: 0; }
 }
 @media (max-height: 500px) {

@@ -255,11 +255,13 @@ onBeforeUnmount(() => {
   min-width: 196px;
   max-width: 280px;
   padding: 5px;
-  background: var(--surface);
+  background: var(--paper-bg-strong);
+  backdrop-filter: var(--paper-blur);
+  -webkit-backdrop-filter: var(--paper-blur);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(38, 28, 20, 0.2), 0 2px 6px rgba(38, 28, 20, 0.08);
+  border: 1px solid var(--paper-border);
+  border-radius: 12px;
+  box-shadow: var(--paper-shadow);
   font-size: 13px;
   user-select: none;
 }

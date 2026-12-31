@@ -93,17 +93,24 @@ watch(() => editor.path.editing, (editing) => {
         </div>
       </div>
 
-      <div class="editor-grid" :class="'show-' + active">
-        <aside class="side-panel left-panel" aria-label="素材与对象">
-          <AssetPanel @added="active = 'canvas'" />
-          <ObjectListPanel />
-        </aside>
+      <div class="editor-workspace" :class="'show-' + active">
         <CanvasPanel
           :focused="focused"
           @focus-mode="focused = !focused"
         />
-        <aside class="side-panel right-panel" aria-label="编辑属性">
-          <div class="inspector-tabs">
+        <aside class="side-panel left-panel glass-surface" data-panel-id="assets" aria-label="素材与对象">
+          <div class="floating-panel-head" data-panel-handle="assets">
+            <span class="panel-grip" aria-hidden="true"></span>
+            <span class="floating-panel-title">素材与对象</span>
+          </div>
+          <div class="side-panel-scroll">
+            <AssetPanel @added="active = 'canvas'" />
+            <ObjectListPanel />
+          </div>
+        </aside>
+        <aside class="side-panel right-panel glass-surface" data-panel-id="inspector" aria-label="编辑属性">
+          <div class="inspector-tabs" data-panel-handle="inspector">
+            <span class="panel-grip" aria-hidden="true"></span>
             <button v-for="tab in inspectorTabs" :key="tab.id" type="button"
               class="tab-btn" :aria-pressed="active === tab.id || (tab.id === 'props' && (active === 'canvas' || active === 'objects'))"
               @click="active = tab.id">{{ tab.label }}</button>
@@ -139,36 +146,149 @@ watch(() => editor.path.editing, (editing) => {
 <style scoped>
 .panel { padding: 20px 22px; }
 .error-card, .loading-card { max-width: 620px; margin: 30px auto; }
-.editor-page { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
-.editor-page > .alert { flex: none; margin: 0; max-height: 105px; overflow: auto; }
-.editor-grid { display: grid; grid-template-columns: clamp(236px, 19vw, 302px) minmax(0, 1fr) clamp(272px, 21vw, 338px); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
-.side-panel { min-width: 0; min-height: 0; background: var(--surface); }
-.left-panel { overflow: auto; overscroll-behavior: contain; border-right: 1px solid var(--border); }
-.right-panel { display: flex; flex-direction: column; border-left: 1px solid var(--border); }
-.inspector-tabs { display: flex; padding: 0 12px; border-bottom: 1px solid var(--border); gap: 18px; }
-.inspector { overflow: auto; overscroll-behavior: contain; padding: 15px; }
-.tab-btn { border: 0; background: none; padding: 0 5px; height: 46px; font-size: 14px; cursor: pointer; color: var(--muted); }
+.editor-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: #ebe5d6;
+  background-image:
+    radial-gradient(ellipse 75% 65% at 50% 42%, rgba(255, 252, 242, 0.72), transparent 72%),
+    radial-gradient(rgba(116, 102, 82, 0.16) 1px, transparent 1px);
+  background-size: 100% 100%, 20px 20px;
+}
+.editor-page > .alert {
+  position: relative;
+  z-index: 35;
+  flex: none;
+  margin: 8px var(--dock-gap) 0;
+  border-radius: 12px;
+  max-height: 105px;
+  overflow: auto;
+  box-shadow: var(--paper-shadow-sm);
+}
+.editor-workspace {
+  --dock-left: clamp(244px, 19vw, 298px);
+  --dock-right: clamp(268px, 21vw, 330px);
+  --dock-top: 62px;
+  --dock-bottom: 220px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.side-panel {
+  position: absolute;
+  top: var(--dock-gap);
+  bottom: var(--dock-gap);
+  z-index: 20;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.left-panel { left: var(--dock-gap); width: var(--dock-left); }
+.right-panel { right: var(--dock-gap); width: var(--dock-right); }
+.floating-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--paper-border);
+  background: var(--paper-bg-soft);
+}
+.floating-panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.side-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.inspector-tabs {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--paper-border);
+  background: var(--paper-bg-soft);
+  gap: 14px;
+}
+.inspector { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 14px; }
+.tab-btn { border: 0; background: none; padding: 0 5px; height: 38px; font-size: 13px; cursor: pointer; color: var(--muted); }
 .tab-btn:hover { color: var(--accent); }
-.tab-btn[aria-pressed=true] { color: var(--accent-strong); box-shadow: inset 0 -3px var(--accent); font-weight: 600; }
+.tab-btn[aria-pressed=true] { color: var(--accent-strong); box-shadow: inset 0 -2.5px var(--accent); font-weight: 600; }
 .empty { padding: 28px 10px 18px; text-align: center; }
 .empty-inspector { display: flex; flex-direction: column; gap: 12px; }
 .mobile-tabs { display: none; }
-dialog { max-width: min(91vw, 440px); border-radius: var(--radius); border: 1px solid var(--border); color: var(--text); background: var(--surface); padding: 22px; overflow-wrap: anywhere; }
+dialog {
+  max-width: min(91vw, 440px);
+  border-radius: var(--paper-radius);
+  border: 1px solid var(--paper-border);
+  color: var(--text);
+  background: var(--paper-bg-strong);
+  backdrop-filter: var(--paper-blur);
+  -webkit-backdrop-filter: var(--paper-blur);
+  box-shadow: var(--paper-shadow);
+  padding: 22px;
+  overflow-wrap: anywhere;
+}
 dialog p { margin: 12px 0 20px; }
 dialog .row { justify-content: flex-end; }
-dialog::backdrop { background: #271d1855; }
+dialog::backdrop { background: rgba(39, 29, 24, 0.34); backdrop-filter: blur(2px); }
 @media (min-width: 921px) {
   .focused .side-panel { display: none; }
-  .focused .editor-grid { grid-template-columns: minmax(0, 1fr); }
+  .focused .editor-workspace { --dock-left: 0px; --dock-right: 0px; }
+}
+@media (min-width: 921px) and (max-height: 680px) {
+  .editor-workspace { --dock-top: 56px; --dock-bottom: 190px; }
+}
+@media (min-width: 921px) and (max-height: 540px) {
+  .editor-workspace { --dock-top: 50px; --dock-bottom: 118px; }
 }
 @media (max-width: 920px) {
-  .editor-grid { grid-template-columns: minmax(0, 1fr); }
-  .mobile-tabs { display: flex; border-top: 1px solid var(--border); background: var(--surface); padding-bottom: env(safe-area-inset-bottom); }
-  .tab-btn { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 12px; gap: 3px; height: 54px; }
+  .editor-workspace {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .side-panel {
+    position: static;
+    width: auto;
+    flex: 1;
+    margin: 8px 8px 0;
+    border-radius: 14px;
+  }
+  .floating-panel-head .panel-grip,
+  .inspector-tabs .panel-grip { display: none; }
+  .mobile-tabs {
+    display: flex;
+    flex: none;
+    margin: 8px;
+    border-radius: 14px;
+    background: var(--paper-bg-strong);
+    backdrop-filter: var(--paper-blur);
+    -webkit-backdrop-filter: var(--paper-blur);
+    border: 1px solid var(--paper-border);
+    box-shadow: var(--paper-shadow-sm);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .tab-btn { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 12px; gap: 3px; height: 50px; }
   .tab-btn[aria-pressed=true] { box-shadow: inset 0 3px var(--accent); }
-  .editor-grid:not(.show-objects) .left-panel, .editor-grid:not(.show-canvas) :deep(.canvas-column),
-  .show-objects .right-panel, .show-canvas .right-panel, .inspector-tabs { display: none; }
-  .inspector { padding: 16px max(16px, (100vw - 560px) / 2); }
+  .editor-workspace:not(.show-objects) .left-panel,
+  .editor-workspace:not(.show-canvas) :deep(.canvas-column),
+  .show-objects .right-panel,
+  .show-canvas .right-panel,
+  .inspector-tabs { display: none; }
+  .inspector { padding: 14px max(14px, (100vw - 560px) / 2); }
 }
 @media (max-height: 500px) {
   .tab-btn { flex-direction: row; height: 34px; }

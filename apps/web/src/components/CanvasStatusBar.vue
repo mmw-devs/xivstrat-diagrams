@@ -21,7 +21,7 @@ const {
 </script>
 
 <template>
-  <div v-if="path.editing && path.segment" class="canvas-status path-status">
+  <div v-if="path.editing && path.segment" class="canvas-status glass-bar path-status">
     <span v-if="path.unavailable">{{ path.unavailable }}</span>
     <span v-else-if="!path.segment.visible">上一帧对象已隐藏，试播时移动过程不可见</span>
     <span v-else-if="path.tool === 'draw'">按住拖动重画整段，松手设为终点</span>
@@ -38,7 +38,7 @@ const {
       </template>
     </label>
   </div>
-  <div v-else class="canvas-status">
+  <div v-else class="canvas-status glass-bar">
     <span class="mono">{{ scene?.arena.width }} × {{ scene?.arena.height }}</span>
     <span v-if="playback.playing.value">正在播放 · 点击画布对象可随时暂停接管 · Space 暂停</span>
     <span v-else-if="playback.isBetweenKeyframes.value && playback.nearbyAutoSnapKeyframe.value">
@@ -63,7 +63,19 @@ const {
 </template>
 
 <style scoped>
-.canvas-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); margin: 7px 16px; }
+.canvas-status {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+  padding: 3px 12px;
+  border-radius: 999px;
+  max-width: 100%;
+}
 .zoom-controls { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .zoom-btn { border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 4px; padding: 1px 5px; font-size: 11px; line-height: 18px; cursor: pointer; }
 .zoom-btn:hover { background: var(--surface-soft); border-color: var(--border); color: var(--text); }

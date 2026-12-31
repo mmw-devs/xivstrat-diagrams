@@ -259,7 +259,21 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
 </template>
 
 <style scoped>
-.editor-head { flex: none; gap: 8px; height: 56px; padding: 0 18px; }
+.editor-head {
+  position: relative;
+  z-index: 30;
+  flex: none;
+  gap: 8px;
+  height: 50px;
+  margin: 10px var(--dock-gap) 0;
+  padding: 0 14px;
+  border-radius: var(--paper-radius);
+  background: var(--paper-bg);
+  backdrop-filter: var(--paper-blur);
+  -webkit-backdrop-filter: var(--paper-blur);
+  border: 1px solid var(--paper-border);
+  box-shadow: var(--paper-shadow-sm);
+}
 .editor-head .brand { margin-right: 10px; }
 .scene-name { min-width: 0; display: flex; align-items: center; gap: 4px; color: var(--muted); padding: 0 12px; border-left: 1px solid var(--border); }
 .scene-name input { width: clamp(130px, 13vw, 235px); min-width: 0; padding: 5px 4px; font-weight: 600; color: var(--text); border-radius: 4px; border: 0; background: transparent; text-overflow: ellipsis; }
@@ -269,8 +283,19 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
 .status i { width: 7px; height: 7px; border-radius: 50%; background: #319968; }
 .status.warn i { background: #cf7925; }
 .divider { height: 20px; margin: 0 6px; border-left: 1px solid var(--border); }
-dialog { width: min(92vw, 510px); padding: 0; background: var(--surface); color: var(--text); max-height: 88dvh; border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 20px 80px #30231133; }
-dialog::backdrop { background: #251f1b5c; }
+dialog {
+  width: min(92vw, 510px);
+  padding: 0;
+  background: var(--paper-bg-strong);
+  backdrop-filter: var(--paper-blur);
+  -webkit-backdrop-filter: var(--paper-blur);
+  color: var(--text);
+  max-height: 88dvh;
+  border: 1px solid var(--paper-border);
+  border-radius: var(--paper-radius);
+  box-shadow: var(--paper-shadow);
+}
+dialog::backdrop { background: rgba(37, 31, 27, 0.34); backdrop-filter: blur(2px); }
 .dialog-body { padding: 20px 24px 24px; font-size: 13px; }
 .share-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .link-row .row { flex-wrap: nowrap; }
@@ -292,7 +317,7 @@ kbd { background: var(--surface-soft); border: 1px solid var(--border); border-r
   .editor-head .brand { margin: 0; }
 }
 @media (max-width: 740px) {
-  .editor-head { flex-wrap: wrap; height: auto; padding: 7px 8px; row-gap: 4px; }
+  .editor-head { flex-wrap: wrap; height: auto; margin: 8px 8px 0; padding: 7px 8px; row-gap: 4px; border-radius: 14px; }
   .scene-name { flex: 1; }
   .scene-name input { width: 100%; }
   .status, .editor-head .spacer { display: none; }

@@ -119,7 +119,7 @@ function onToneChange(event: Event): void {
 </template>
 
 <style scoped>
-.add-box { border: 1px dashed var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; background: var(--surface-soft); }
+.add-box { border: 1px dashed var(--paper-border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; background: var(--paper-bg-soft); }
 .object-panel { padding: 12px 14px; }
 .object-list { display: flex; flex-direction: column; gap: 2px; }
 .object-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 6px 8px; cursor: pointer; font-size: 13px; }
