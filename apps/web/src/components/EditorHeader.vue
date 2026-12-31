@@ -4,6 +4,46 @@ import UiIcon from "./UiIcon.vue";
 import BrandLink from "./BrandLink.vue";
 import SceneFilePanel from "./SceneFilePanel.vue";
 import { useEditorContext } from "../composables/editorContext";
+import { formatShortcut } from "../composables/useContextMenu";
+
+const shortcutGroups = [
+  {
+    title: "播放与时间轴",
+    items: [
+      ["Space", "播放 / 暂停（按住拖动可平移画布）"],
+      ["Shift+Space", "循环播放当前段落"],
+      [", / .", "跳转到上一帧 / 下一帧（同 PageUp / PageDown）"],
+      ["Home / End", "回到开头 / 跳到末尾"],
+      ["K / Shift+K", "在当前中间时刻插入过渡帧 / 新建步骤"],
+    ],
+  },
+  {
+    title: "画布与视图",
+    items: [
+      ["+ / - / 0", "缩放画布与重置视图（同 Mod + 滚轮 / + - 0）"],
+      ["Space + 拖动", "平移画布（同鼠标中键拖动）"],
+      ["G / Shift+G", "切换辅助网格 / 切换网格吸附"],
+      ["P", "进入 / 退出路径编辑"],
+      ["Shift + 旋转手柄", "角度吸附 15°"],
+    ],
+  },
+  {
+    title: "对象编辑与层级",
+    items: [
+      ["Shift + 点击", "加选或取消选择"],
+      ["Mod+A", "全选本帧可见对象"],
+      ["Mod+C / Mod+V", "复制 / 粘贴当前站位（支持跨帧）"],
+      ["Mod+D", "复制所选对象"],
+      ["Mod+Shift+H", "本帧隐藏 / 显示所选对象"],
+      ["Mod+[ / Mod+]", "下移 / 上移一层（加 Shift 置底 / 置顶）"],
+      ["方向键", "微调位置，按住 Shift 移动 10 单位"],
+      ["Delete", "删除选中途经点或主选对象"],
+      ["Mod+Z / Mod+Shift+Z", "撤销 / 重做（同 Mod+Y）"],
+      ["?", "打开或关闭操作指南与快捷键"],
+      ["Esc", "关闭菜单、暂停播放、退出路径编辑或清空选区"],
+    ],
+  },
+] as const;
 
 const editor = useEditorContext();
 const {
@@ -207,8 +247,11 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
         <p>选中圆形、环形、扇形或直线范围时，可直接拖动边缘手柄调整半径/长度，拖动黄色手柄旋转朝向（按住 Shift 吸附 15°）。右侧「场地」标签可设置高分辨率副本背景图与比例尺。</p>
         <p>步骤控制讲解顺序。编辑时点击步骤会选择最近的关键帧，试播时则跳到步骤的准确时间。</p>
         <hr />
-        <div v-for="[keys, action] in [['Space','播放 / 暂停（按住拖动可平移画布）'],['Shift + Space','循环播放当前段落'],['[ / ]','跳转到上一帧 / 下一帧'],['Home','回到时间轴开头'],['Shift + 点击','加选或取消选择'],['方向键','微调位置，按住 Shift 移动 10 单位'],['Ctrl / ⌘ + 滚轮 / + -','缩放画布，按 0 重置视图'],['Space + 拖动 / 中键','平移画布'],['Shift + 旋转手柄','角度吸附 15°'],['Ctrl / ⌘ + D','复制所选对象'],['Delete','删除选中途经点或主选对象'],['Ctrl / ⌘ + Z','撤销属性、位置或路径修改'],['Ctrl / ⌘ + Shift + Z','重做'],['?','打开或关闭操作指南与快捷键'],['Esc','暂停播放、退出路径编辑、取消确认或清空选区']]" :key="keys" class="row">
-          <span class="grow">{{ action }}</span><kbd>{{ keys }}</kbd>
+        <div v-for="group in shortcutGroups" :key="group.title" class="shortcut-group">
+          <h3 class="shortcut-title">{{ group.title }}</h3>
+          <div v-for="[keys, action] in group.items" :key="keys" class="row shortcut-row">
+            <span class="grow">{{ action }}</span><kbd>{{ formatShortcut(keys) }}</kbd>
+          </div>
         </div>
       </template>
     </section>
@@ -234,7 +277,11 @@ dialog::backdrop { background: #251f1b5c; }
 .link-row input { flex: 1; }
 .member-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .member-chip { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-kbd { background: var(--surface-soft); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; }
+kbd { background: var(--surface-soft); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; font-size: 11px; white-space: nowrap; }
+.shortcut-group { display: flex; flex-direction: column; gap: 6px; }
+.shortcut-group + .shortcut-group { margin-top: 8px; }
+.shortcut-title { font-size: 12px; color: var(--muted); font-weight: 600; margin: 0; }
+.shortcut-row { gap: 10px; }
 @media (max-width: 1160px) {
   .editor-head { padding: 0 10px; gap: 4px; }
   .editor-head .flat span { display: none; }

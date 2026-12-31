@@ -50,7 +50,18 @@ function mockBrowser(t: TestContext) {
   };
 }
 
-function keyEvent(type: "keydown" | "keyup", init: { code?: string; key?: string; shiftKey?: boolean; repeat?: boolean }) {
+function keyEvent(
+  type: "keydown" | "keyup",
+  init: {
+    code?: string;
+    key?: string;
+    shiftKey?: boolean;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    altKey?: boolean;
+    repeat?: boolean;
+  },
+) {
   const event = new Event(type, { cancelable: true }) as Event & {
     code: string;
     key: string;
@@ -63,9 +74,9 @@ function keyEvent(type: "keydown" | "keyup", init: { code?: string; key?: string
   event.code = init.code ?? "";
   event.key = init.key ?? "";
   event.shiftKey = init.shiftKey ?? false;
-  event.metaKey = false;
-  event.ctrlKey = false;
-  event.altKey = false;
+  event.metaKey = init.metaKey ?? false;
+  event.ctrlKey = init.ctrlKey ?? false;
+  event.altKey = init.altKey ?? false;
   event.repeat = init.repeat ?? false;
   return event;
 }
@@ -223,11 +234,13 @@ test("三态循环模式、本段循环回绕与 stepKeyframe 导航", async (t)
   unmount();
 });
 
-test("智能 Space、Shift+Space 与 [ / ] / Home 快捷键联动", async (t) => {
+test("智能 Space、Shift+Space 与同类软件标准时间轴/编辑快捷键联动", async (t) => {
   const { browser } = mockBrowser(t);
   const { editor, unmount } = await mountLocal();
   const pb = editor.playback;
   const sorted = editor.sortedKeyframes.value;
+  const objId = editor.selectedObjectId.value;
+  assert.ok(objId);
 
   // 短按 Space 切换播放/暂停
   browser.dispatchEvent(keyEvent("keydown", { code: "Space", key: " " }));
@@ -252,15 +265,87 @@ test("智能 Space、Shift+Space 与 [ / ] / Home 快捷键联动", async (t) =>
   browser.dispatchEvent(keyEvent("keydown", { code: "Escape", key: "Escape" }));
   assert.equal(pb.playing.value, false);
 
-  // ] / [ / Home 帧导航
-  browser.dispatchEvent(keyEvent("keydown", { key: "]" }));
+  // . / , / End / Home 帧导航（同时兼容 PageDown / PageUp）
+  browser.dispatchEvent(keyEvent("keydown", { key: "." }));
   assert.equal(editor.selectedKeyframeId.value, sorted[1]!.id);
-  browser.dispatchEvent(keyEvent("keydown", { key: "[" }));
+  browser.dispatchEvent(keyEvent("keydown", { key: "," }));
   assert.equal(editor.selectedKeyframeId.value, sorted[0]!.id);
-  browser.dispatchEvent(keyEvent("keydown", { key: "]" }));
+  browser.dispatchEvent(keyEvent("keydown", { key: "End" }));
+  assert.equal(editor.selectedKeyframeId.value, sorted.at(-1)!.id);
   browser.dispatchEvent(keyEvent("keydown", { key: "Home" }));
   assert.equal(pb.playheadMs.value, 0);
   assert.equal(editor.selectedKeyframeId.value, sorted[0]!.id);
+
+  // G / Shift+G 网格与吸附开关
+  const gridBefore = editor.grid.value;
+  browser.dispatchEvent(keyEvent("keydown", { key: "g" }));
+  assert.equal(editor.grid.value, !gridBefore);
+  browser.dispatchEvent(keyEvent("keydown", { key: "G", shiftKey: true }));
+  assert.equal(editor.snapEnabled.value, true);
+  assert.equal(editor.grid.value, true);
+
+  // Ctrl+A 全选、Ctrl+C 复制站位、切帧 Ctrl+V 跨帧粘贴
+  browser.dispatchEvent(keyEvent("keydown", { key: "a", ctrlKey: true }));
+  assert.ok(editor.selectedObjectIds.value.length >= 2);
+  editor.selectObject(objId);
+  const origX = editor.activePose.value!.x;
+  browser.dispatchEvent(keyEvent("keydown", { key: "c", ctrlKey: true }));
+  assert.equal(editor.hasPoseClipboard.value, true);
+  editor.selectKeyframe(sorted[1]!.id);
+  await nextTick();
+  editor.setPoseX(String(Math.min(editor.scene.value!.arena.width, origX + 35)));
+  await nextTick();
+  browser.dispatchEvent(keyEvent("keydown", { key: "v", ctrlKey: true }));
+  await nextTick();
+  assert.equal(editor.activePose.value?.x, origX);
+
+  // Ctrl+Shift+H 隐藏/显示
+  const visBefore = editor.activePose.value!.visible;
+  browser.dispatchEvent(keyEvent("keydown", { key: "H", ctrlKey: true, shiftKey: true }));
+  await nextTick();
+  assert.equal(editor.activePose.value?.visible, !visBefore);
+  browser.dispatchEvent(keyEvent("keydown", { key: "H", ctrlKey: true, shiftKey: true }));
+  await nextTick();
+  assert.equal(editor.activePose.value?.visible, visBefore);
+
+  // Ctrl+] / Ctrl+Shift+] 图层顺序调整
+  browser.dispatchEvent(keyEvent("keydown", { code: "BracketRight", key: "]", ctrlKey: true }));
+  await nextTick();
+  const layerAfterFwd = editor.selectedObject.value!.layer!;
+  browser.dispatchEvent(keyEvent("keydown", { code: "BracketLeft", key: "[", ctrlKey: true }));
+  await nextTick();
+  assert.equal(editor.selectedObject.value!.layer, layerAfterFwd - 1);
+
+  // P 进出路径编辑
+  browser.dispatchEvent(keyEvent("keydown", { key: "p" }));
+  assert.equal(editor.path.editing, true);
+  browser.dispatchEvent(keyEvent("keydown", { key: "p" }));
+  assert.equal(editor.path.editing, false);
+
+  // Ctrl+Z 撤销 / Ctrl+Y 重做
+  editor.setPoseX("111");
+  await nextTick();
+  browser.dispatchEvent(keyEvent("keydown", { key: "z", ctrlKey: true }));
+  await nextTick();
+  assert.notEqual(editor.activePose.value?.x, 111);
+  browser.dispatchEvent(keyEvent("keydown", { key: "y", ctrlKey: true }));
+  await nextTick();
+  assert.equal(editor.activePose.value?.x, 111);
+
+  // K / Shift+K 中间时刻手动插帧/建步骤
+  pb.scrubTo(450);
+  await nextTick();
+  const kfsBeforeK = editor.sortedKeyframes.value.length;
+  browser.dispatchEvent(keyEvent("keydown", { key: "k" }));
+  await nextTick();
+  assert.equal(editor.sortedKeyframes.value.length, kfsBeforeK + 1);
+  assert.equal(editor.selectedKeyframe.value?.atMs, 450);
+
+  // Esc 优先关闭已打开的右键菜单
+  editor.contextMenu.openMenu(20, 20, [{ type: "item", id: "x", label: "X" }]);
+  assert.equal(editor.contextMenu.state.value.open, true);
+  browser.dispatchEvent(keyEvent("keydown", { code: "Escape", key: "Escape" }));
+  assert.equal(editor.contextMenu.state.value.open, false);
 
   unmount();
 });

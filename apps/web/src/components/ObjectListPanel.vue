@@ -5,6 +5,7 @@ import { ACTOR_ROLE_OPTIONS, resolveActorIconUrls } from "../assets";
 import { TONE_LABELS } from "../composables/editorLabels";
 import { objectDisplay, objectKindLabel } from "../composables/editorLabels";
 import { useEditorContext } from "../composables/editorContext";
+import { buildObjectContextMenu } from "../composables/editorContextMenus";
 import UiIcon from "./UiIcon.vue";
 import PanelBox from "./PanelBox.vue";
 
@@ -14,6 +15,7 @@ const {
   frame,
   selectedObjectIds,
   selectObject,
+  contextMenu,
   objectAddOpen,
   newKind,
   newLabel,
@@ -25,6 +27,11 @@ function onObjectClick(event: MouseEvent, objectId: string): void {
   selectObject(objectId, {
     additive: event.shiftKey || event.metaKey || event.ctrlKey,
   });
+}
+
+function onObjectContextMenu(event: MouseEvent, objectId: string): void {
+  if (!selectedObjectIds.value.includes(objectId)) selectObject(objectId);
+  contextMenu.openMenu(event.clientX, event.clientY, buildObjectContextMenu(editor, objectId));
 }
 
 function onKindChange(event: Event): void {
@@ -91,6 +98,7 @@ function onToneChange(event: Event): void {
         :aria-pressed="selectedObjectIds.includes(object.id)"
         :title="object.id"
         @click="onObjectClick($event, object.id)"
+        @contextmenu.prevent="onObjectContextMenu($event, object.id)"
       >
         <img
           v-if="object.kind === 'actor' && resolveActorIconUrls(object.role)?.[0]"

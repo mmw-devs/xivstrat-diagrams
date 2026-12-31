@@ -26,8 +26,17 @@ export function useCanvasDrag(
   ensureEditableKeyframeForEdit: KeyframeActions["ensureEditableKeyframeForEdit"],
 ) {
   const dragging = canvasMode.isDragging;
+  const grid = ref(true);
   const snapEnabled = ref(false);
   const shouldSnap = (event: MouseEvent) => snapEnabled.value && !event.altKey;
+  function toggleSnap(): void {
+    snapEnabled.value = !snapEnabled.value;
+    if (snapEnabled.value) grid.value = true;
+  }
+  function toggleGrid(): void {
+    grid.value = !grid.value;
+    if (!grid.value) snapEnabled.value = false;
+  }
   const marqueeRect = ref<MarqueeRect | null>(null);
   const previewOffset = ref<{ x: number; y: number } | null>(null);
 
@@ -326,7 +335,10 @@ export function useCanvasDrag(
 
   return {
     dragging,
+    grid,
     snapEnabled,
+    toggleGrid,
+    toggleSnap,
     shouldSnap,
     marqueeRect,
     previewOffset,

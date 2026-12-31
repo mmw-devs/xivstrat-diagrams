@@ -3,8 +3,9 @@ import { computed, ref } from "vue";
 import { useEditorContext } from "../composables/editorContext";
 import { GRID_DIVISIONS, snapPoint } from "../gridSnap";
 import { ASSET_MIME } from "../assetDrag";
-import { clamp } from "../composables/utils";
+import { clamp, round1 } from "../composables/utils";
 import type { TrailMode } from "../trails";
+import { buildCanvasBlankContextMenu, buildObjectContextMenu } from "../composables/editorContextMenus";
 import CanvasToolbar from "./CanvasToolbar.vue";
 import CanvasStatusBar from "./CanvasStatusBar.vue";
 import RemotePresenceLayer from "./RemotePresenceLayer.vue";
@@ -28,10 +29,16 @@ const {
   dragging,
   viewport,
   playback,
+  contextMenu,
+  grid,
   snapEnabled,
+  toggleGrid,
+  toggleSnap,
   shouldSnap,
   marqueeRect,
   canDrag,
+  selectObject,
+  objects,
   addObjectAt,
   onCanvasPointerDown,
   onCanvasPointerMove,
@@ -42,7 +49,6 @@ const {
 const stageAreaRef = ref<HTMLElement | null>(null);
 const stageRef = ref<HTMLElement | null>(null);
 const assetDragOver = ref(false);
-const grid = ref(true);
 // 策略 A：编辑器默认只显示选中对象的运动尾迹，播放中自动切为全员短拖尾。
 const trailMode = ref<TrailMode>("selected");
 
@@ -62,14 +68,30 @@ function cycleTrailMode(): void {
   else trailMode.value = "selected";
 }
 
-function toggleSnap(): void {
-  snapEnabled.value = !snapEnabled.value;
-  if (snapEnabled.value) grid.value = true;
-}
-
-function toggleGrid(): void {
-  grid.value = !grid.value;
-  if (!grid.value) snapEnabled.value = false;
+function onCanvasContextMenu(event: MouseEvent): void {
+  if (routing.value) return;
+  if (playback.playing.value) playback.pause();
+  const target = event.target instanceof Element ? event.target : null;
+  const hitGroup = target?.closest("[data-id]");
+  const hitId = hitGroup?.getAttribute("data-id") ?? "";
+  if (hitId && objects.value.some((item) => item.id === hitId)) {
+    if (!selectedObjectIds.value.includes(hitId)) selectObject(hitId);
+    contextMenu.openMenu(event.clientX, event.clientY, buildObjectContextMenu(editor, hitId));
+    return;
+  }
+  const current = scene.value;
+  const stage = stageRef.value;
+  if (!current || !stage) return;
+  const rect = stage.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+  const x = clamp(((event.clientX - rect.left) / rect.width) * current.arena.width, 0, current.arena.width);
+  const y = clamp(((event.clientY - rect.top) / rect.height) * current.arena.height, 0, current.arena.height);
+  const [tx, ty] = shouldSnap(event) ? snapPoint([x, y], current.arena) : [x, y];
+  contextMenu.openMenu(
+    event.clientX,
+    event.clientY,
+    buildCanvasBlankContextMenu(editor, [round1(tx), round1(ty)]),
+  );
 }
 
 const selfClientId = computed(() => room.value?.doc.clientID ?? -1);
@@ -95,6 +117,7 @@ interface PanSession {
 let panSession: PanSession | null = null;
 
 function onStageWheel(event: WheelEvent): void {
+  contextMenu.closeMenu();
   if (!(event.ctrlKey || event.metaKey)) return;
   event.preventDefault();
   const area = stageAreaRef.value;
@@ -113,6 +136,7 @@ function onPanPointerDownCapture(event: PointerEvent): void {
   const isMiddle = event.button === 1;
   const isSpacePan = event.button === 0 && viewport.spaceHeld.value;
   if (!isMiddle && !isSpacePan) return;
+  contextMenu.closeMenu();
   const area = stageAreaRef.value;
   if (!area) return;
   if (isSpacePan) viewport.markSpacePanned();
@@ -220,6 +244,7 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
           @pointercancel="onCanvasPointerUp"
           @lostpointercapture="onCanvasPointerUp"
           @pointerleave="onCanvasPointerLeave"
+          @contextmenu.prevent="onCanvasContextMenu"
         >
           <SceneStage
             v-if="scene && playback.displayFrame.value"

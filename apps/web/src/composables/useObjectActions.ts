@@ -1,5 +1,6 @@
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type {
+  Pose,
   SceneObject,
   SceneState,
   Tone,
@@ -7,7 +8,13 @@ import type {
   TransitionCurve,
   TransitionEasing,
 } from "@xivstrat/diagram-core";
-import { ACTOR_ROLES, TRANSITION_CURVES, TRANSITION_EASINGS } from "@xivstrat/diagram-core";
+import {
+  ACTOR_ROLES,
+  TRANSITION_CURVES,
+  TRANSITION_EASINGS,
+  effectiveLayer,
+  resolveKeyframePoses,
+} from "@xivstrat/diagram-core";
 import {
   newId,
   planAddObject,
@@ -16,6 +23,12 @@ import {
   setTransition,
   updateObject,
 } from "@xivstrat/diagram-editor";
+import {
+  computeAlignPatches,
+  computeDistributePatches,
+  type AlignKind,
+  type DistributeKind,
+} from "../alignObjects";
 import type { EditorActionDeps } from "./editorActionShared";
 import type { KeyframeActions } from "./useKeyframeActions";
 import { movementTransition } from "../pathGeometry";
@@ -58,6 +71,8 @@ export function useObjectActions(
   const newLabel = ref("");
   const newTone = ref<Tone | "">("team-a");
   const objectAddOpen = ref(false);
+  const poseClipboard = ref<Array<{ objectId: string; pose: Pose }> | null>(null);
+  const hasPoseClipboard = computed(() => !!poseClipboard.value?.length);
 
   function buildObjectForKind(
     kind: string,
@@ -499,29 +514,18 @@ export function useObjectActions(
     }
   }
 
-  function nudgeSelectedObjects(deltaX: number, deltaY: number): void {
-    const current = scene.value;
-    const connection = room.room.value;
+  function applyBatchPoseOverrides(overrides: Record<string, Partial<SceneState>>): boolean {
+    if (Object.keys(overrides).length === 0) return false;
     if (playback.playing.value) playback.pause();
-    const keyframe = selectedKeyframe.value;
-    const liveFrame = playback.displayFrame.value;
-    if (!current || !connection || !keyframe || structureBusy.value) return;
-    if (selectedObjectIds.value.length === 0) return;
-    const overrides: Record<string, Partial<SceneState>> = {};
-    for (const id of selectedObjectIds.value) {
-      const pose = liveFrame?.poses[id];
-      if (!pose) continue;
-      const x = round1(clamp(pose.x + deltaX, 0, current.arena.width));
-      const y = round1(clamp(pose.y + deltaY, 0, current.arena.height));
-      if (x === pose.x && y === pose.y) continue;
-      overrides[id] = { x, y };
-    }
-    if (Object.keys(overrides).length === 0) return;
     if (playback.isBetweenKeyframes.value) {
       void ensureEditableKeyframeForEdit({ initialStateOverrides: overrides });
-      return;
+      return true;
     }
+    const connection = room.room.value;
+    const keyframe = selectedKeyframe.value;
+    if (!connection || !keyframe || structureBusy.value) return false;
     const doc = connection.doc;
+    room.stopCapturing();
     doc.transact(
       () => {
         for (const [id, patch] of Object.entries(overrides)) {
@@ -530,7 +534,200 @@ export function useObjectActions(
       },
       origin.value,
     );
+    room.stopCapturing();
     uiError.value = "";
+    return true;
+  }
+
+  function selectAllVisibleObjects(): void {
+    const liveFrame = playback.displayFrame.value;
+    if (!liveFrame) return;
+    const ids = selection.objects.value
+      .filter((object) => liveFrame.poses[object.id]?.visible)
+      .map((object) => object.id);
+    if (ids.length > 0) selectObjects(ids);
+  }
+
+  function toggleSelectedVisibility(): boolean {
+    const liveFrame = playback.displayFrame.value;
+    const primaryId = selectedObjectId.value;
+    if (!liveFrame || !primaryId || selectedObjectIds.value.length === 0) return false;
+    const currentVisible = liveFrame.poses[primaryId]?.visible ?? true;
+    const nextVisible = !currentVisible;
+    const overrides: Record<string, Partial<SceneState>> = {};
+    for (const id of selectedObjectIds.value) {
+      overrides[id] = { visible: nextVisible };
+    }
+    return applyBatchPoseOverrides(overrides);
+  }
+
+  function adjustSelectedLayer(direction: "front" | "forward" | "backward" | "back"): boolean {
+    const current = scene.value;
+    const connection = room.room.value;
+    if (!current || !connection || selectedObjectIds.value.length === 0) return false;
+    const selectedSet = new Set(selectedObjectIds.value);
+    const others = current.objects.filter((object) => !selectedSet.has(object.id));
+    const patches = new Map<string, number>();
+
+    if (direction === "front") {
+      const target = clamp(
+        (others.length > 0 ? Math.max(...others.map(effectiveLayer)) : 0) + 1,
+        -999,
+        999,
+      );
+      for (const object of selectedObjects.value) patches.set(object.id, target);
+    } else if (direction === "back") {
+      const target = clamp(
+        (others.length > 0 ? Math.min(...others.map(effectiveLayer)) : 0) - 1,
+        -999,
+        999,
+      );
+      for (const object of selectedObjects.value) patches.set(object.id, target);
+    } else {
+      const delta = direction === "forward" ? 1 : -1;
+      for (const object of selectedObjects.value) {
+        patches.set(object.id, clamp(effectiveLayer(object) + delta, -999, 999));
+      }
+    }
+
+    const doc = connection.doc;
+    room.stopCapturing();
+    doc.transact(
+      () => {
+        for (const [id, layer] of patches.entries()) {
+          updateObject(doc, id, { layer }, { origin: origin.value });
+        }
+      },
+      origin.value,
+    );
+    room.stopCapturing();
+    uiError.value = "";
+    return true;
+  }
+
+  function alignSelectedObjects(kind: AlignKind): boolean {
+    const current = scene.value;
+    const liveFrame = playback.displayFrame.value;
+    if (!current || !liveFrame || selectedObjectIds.value.length < 2) return false;
+    const items = selectedObjectIds.value
+      .map((id) => {
+        const pose = liveFrame.poses[id];
+        return pose ? { id, x: pose.x, y: pose.y } : null;
+      })
+      .filter((item): item is { id: string; x: number; y: number } => item !== null);
+    const rawPatches = computeAlignPatches(items, kind);
+    const overrides: Record<string, Partial<SceneState>> = {};
+    for (const [id, patch] of Object.entries(rawPatches)) {
+      overrides[id] = {
+        ...(patch.x !== undefined ? { x: round1(clamp(patch.x, 0, current.arena.width)) } : {}),
+        ...(patch.y !== undefined ? { y: round1(clamp(patch.y, 0, current.arena.height)) } : {}),
+      };
+    }
+    return applyBatchPoseOverrides(overrides);
+  }
+
+  function distributeSelectedObjects(kind: DistributeKind): boolean {
+    const current = scene.value;
+    const liveFrame = playback.displayFrame.value;
+    if (!current || !liveFrame || selectedObjectIds.value.length < 3) return false;
+    const items = selectedObjectIds.value
+      .map((id) => {
+        const pose = liveFrame.poses[id];
+        return pose ? { id, x: pose.x, y: pose.y } : null;
+      })
+      .filter((item): item is { id: string; x: number; y: number } => item !== null);
+    const rawPatches = computeDistributePatches(items, kind);
+    const overrides: Record<string, Partial<SceneState>> = {};
+    for (const [id, patch] of Object.entries(rawPatches)) {
+      overrides[id] = {
+        ...(patch.x !== undefined ? { x: round1(clamp(patch.x, 0, current.arena.width)) } : {}),
+        ...(patch.y !== undefined ? { y: round1(clamp(patch.y, 0, current.arena.height)) } : {}),
+      };
+    }
+    return applyBatchPoseOverrides(overrides);
+  }
+
+  function resetSelectedToPreviousKeyframe(): boolean {
+    const current = scene.value;
+    const keyframe = selectedKeyframe.value;
+    if (!current || !keyframe || playback.playing.value || playback.isBetweenKeyframes.value) return false;
+    const index = current.keyframes.findIndex((item) => item.id === keyframe.id);
+    if (index <= 0) return false;
+    const prevPoses = resolveKeyframePoses(current)[index - 1];
+    if (!prevPoses) return false;
+    const overrides: Record<string, Partial<SceneState>> = {};
+    for (const id of selectedObjectIds.value) {
+      const pose = prevPoses[id];
+      if (!pose) continue;
+      overrides[id] = {
+        x: round1(clamp(pose.x, 0, current.arena.width)),
+        y: round1(clamp(pose.y, 0, current.arena.height)),
+        rotation: round1(pose.rotation),
+        visible: pose.visible,
+      };
+    }
+    return applyBatchPoseOverrides(overrides);
+  }
+
+  function copySelectedPoses(): number {
+    const liveFrame = playback.displayFrame.value;
+    if (!liveFrame || selectedObjectIds.value.length === 0) return 0;
+    const entries: Array<{ objectId: string; pose: Pose }> = [];
+    for (const id of selectedObjectIds.value) {
+      const pose = liveFrame.poses[id];
+      if (pose) entries.push({ objectId: id, pose: { ...pose } });
+    }
+    if (entries.length === 0) return 0;
+    poseClipboard.value = entries;
+    return entries.length;
+  }
+
+  function pastePoses(): boolean {
+    const clip = poseClipboard.value;
+    const current = scene.value;
+    if (!clip || clip.length === 0 || !current) return false;
+    const aliveIds = new Set(current.objects.map((object) => object.id));
+    const overrides: Record<string, Partial<SceneState>> = {};
+    if (clip.length === 1 && selectedObjectIds.value.length === 1) {
+      const targetId = selectedObjectIds.value[0]!;
+      if (aliveIds.has(targetId)) {
+        const pose = clip[0]!.pose;
+        overrides[targetId] = {
+          x: round1(clamp(pose.x, 0, current.arena.width)),
+          y: round1(clamp(pose.y, 0, current.arena.height)),
+          rotation: round1(pose.rotation),
+          visible: pose.visible,
+        };
+      }
+    } else {
+      for (const { objectId, pose } of clip) {
+        if (!aliveIds.has(objectId)) continue;
+        overrides[objectId] = {
+          x: round1(clamp(pose.x, 0, current.arena.width)),
+          y: round1(clamp(pose.y, 0, current.arena.height)),
+          rotation: round1(pose.rotation),
+          visible: pose.visible,
+        };
+      }
+    }
+    return applyBatchPoseOverrides(overrides);
+  }
+
+  function nudgeSelectedObjects(deltaX: number, deltaY: number): void {
+    const current = scene.value;
+    if (playback.playing.value) playback.pause();
+    const liveFrame = playback.displayFrame.value;
+    if (!current || !liveFrame || selectedObjectIds.value.length === 0) return;
+    const overrides: Record<string, Partial<SceneState>> = {};
+    for (const id of selectedObjectIds.value) {
+      const pose = liveFrame.poses[id];
+      if (!pose) continue;
+      const x = round1(clamp(pose.x + deltaX, 0, current.arena.width));
+      const y = round1(clamp(pose.y + deltaY, 0, current.arena.height));
+      if (x === pose.x && y === pose.y) continue;
+      overrides[id] = { x, y };
+    }
+    applyBatchPoseOverrides(overrides);
   }
 
   return {
@@ -574,6 +771,16 @@ export function useObjectActions(
     setTransitionEasing,
     onTransitionEasingChange,
     duplicateSelectedObjects,
+    selectAllVisibleObjects,
+    toggleSelectedVisibility,
+    adjustSelectedLayer,
+    alignSelectedObjects,
+    distributeSelectedObjects,
+    resetSelectedToPreviousKeyframe,
+    poseClipboard,
+    hasPoseClipboard,
+    copySelectedPoses,
+    pastePoses,
     nudgeSelectedObjects,
   };
 }

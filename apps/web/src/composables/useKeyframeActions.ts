@@ -78,14 +78,13 @@ export function useKeyframeActions(deps: EditorActionDeps) {
     }
   }
 
-  function removeCurrentKeyframe(): void {
+  function removeKeyframeById(keyframeId: string): void {
     const current = scene.value;
-    const k = selectedKeyframe.value;
-    if (!current || !k || isFirstKeyframe.value || structureBusy.value) return;
-    if (current.keyframes.length <= 1) return;
+    if (!current || structureBusy.value || current.keyframes.length <= 1) return;
     const sorted = sortedKeyframes.value;
-    const index = sorted.findIndex((item) => item.id === k.id);
+    const index = sorted.findIndex((item) => item.id === keyframeId);
     if (index <= 0) return;
+    const k = sorted[index]!;
     const plan = planRemoveKeyframe(current, k.id, { removeBoundSteps: true });
     if (!plan.ok) {
       uiError.value = `不能删除这个关键帧：${plan.issues[0]?.message ?? "会影响步骤时间"}`;
@@ -96,6 +95,31 @@ export function useKeyframeActions(deps: EditorActionDeps) {
       ? `步骤「${bound.title}」（${Math.round(k.atMs)} ms）`
       : `过渡帧 ${Math.round(k.atMs)} ms`;
     pendingDelete.value = { kind: "keyframe", id: k.id, label };
+  }
+
+  function removeCurrentKeyframe(): void {
+    const k = selectedKeyframe.value;
+    if (!k || isFirstKeyframe.value) return;
+    removeKeyframeById(k.id);
+  }
+
+  async function insertKeyframeAfter(
+    keyframeId: string,
+    options: { withStep?: boolean } = {},
+  ): Promise<EditableKeyframeResult | null> {
+    const sorted = sortedKeyframes.value;
+    const index = sorted.findIndex((item) => item.id === keyframeId);
+    if (index < 0) return null;
+    const current = sorted[index]!;
+    const next = sorted[index + 1];
+    if (!next) {
+      return insertKeyframeAt(current.atMs + 1000, options);
+    }
+    if (next.atMs - current.atMs < 2) {
+      uiError.value = "相邻关键帧间隔过小，无法在中间插入新帧";
+      return null;
+    }
+    return insertKeyframeAt(Math.round((current.atMs + next.atMs) / 2), options);
   }
 
   async function performRemoveKeyframe(k: { id: string; atMs: number }): Promise<void> {
@@ -377,8 +401,10 @@ export function useKeyframeActions(deps: EditorActionDeps) {
   return {
     addNewKeyframe,
     insertKeyframeAt,
+    insertKeyframeAfter,
     ensureEditableKeyframeForEdit,
     removeCurrentKeyframe,
+    removeKeyframeById,
     performRemoveKeyframe,
     commitKeyframeTimeChange,
     setKeyframeTime,

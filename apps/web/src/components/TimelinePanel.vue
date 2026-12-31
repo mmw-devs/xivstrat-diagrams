@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 import { getSceneDuration, type Step } from "@xivstrat/diagram-core";
 import { useEditorContext } from "../composables/editorContext";
+import { buildTimelineNodeContextMenu, buildTimelineTrackContextMenu } from "../composables/editorContextMenus";
 import { PLAYBACK_SPEEDS } from "../composables/useTimelinePlayback";
 import UiIcon from "./UiIcon.vue";
 
@@ -10,6 +11,7 @@ const {
   scene,
   path,
   playback,
+  contextMenu,
   steps,
   sortedKeyframes,
   selectedKeyframeId,
@@ -143,6 +145,36 @@ function blurOnMouseClick(event: MouseEvent): void {
   }
 }
 
+function onSpeedChange(event: Event): void {
+  const select = event.target as HTMLSelectElement;
+  select.blur();
+  requestAnimationFrame(() => select.blur());
+}
+
+function onTrackContextMenu(event: MouseEvent): void {
+  blurActiveElement();
+  const target = event.target as HTMLElement | null;
+  if (target?.closest(".timeline-node, .detached-step")) return;
+  contextMenu.openMenu(
+    event.clientX,
+    event.clientY,
+    buildTimelineTrackContextMenu(editor, timeFromClientX(event.clientX)),
+  );
+}
+
+function onNodeContextMenu(event: MouseEvent, node: TimelineNode): void {
+  blurActiveElement();
+  if (playback.playing.value) playback.pause();
+  selectKeyframe(node.keyframeId);
+  const keyframe = sortedKeyframes.value.find((item) => item.id === node.keyframeId);
+  if (keyframe) playback.scrubTo(keyframe.atMs);
+  contextMenu.openMenu(
+    event.clientX,
+    event.clientY,
+    buildTimelineNodeContextMenu(editor, node.keyframeId),
+  );
+}
+
 function onPlayClick(event: MouseEvent): void {
   blurOnMouseClick(event);
   const startMs = !playback.playing.value && path.editing ? path.previewStart : undefined;
@@ -246,7 +278,7 @@ onBeforeUnmount(() => {
         class="input small speed-select"
         title="播放倍速"
         aria-label="播放倍速"
-        @change="($event.target as HTMLSelectElement).blur()"
+        @change="onSpeedChange"
       >
         <option v-for="item in PLAYBACK_SPEEDS" :key="item" :value="item">{{ item }}×</option>
       </select>
@@ -293,6 +325,7 @@ onBeforeUnmount(() => {
       @pointerup="onTrackPointerUp"
       @pointercancel="onTrackPointerUp"
       @lostpointercapture="onTrackPointerUp"
+      @contextmenu.prevent="onTrackContextMenu"
     >
       <div class="track-line">
         <div
@@ -348,6 +381,7 @@ onBeforeUnmount(() => {
         @pointermove="onMarkerPointerMove"
         @pointerup="onMarkerPointerUp"
         @pointercancel="dragId = ''; dragTime = null"
+        @contextmenu.prevent.stop="onNodeContextMenu($event, node)"
       >
         <span v-if="node.step" class="step-pill">
           <b>{{ node.stepNumber }}</b>
@@ -382,7 +416,7 @@ onBeforeUnmount(() => {
         type="button"
         class="btn small"
         :disabled="structureBusy"
-        title="手动在此处新建纯动画过渡帧（不受自动吸附限制）"
+        title="手动在此处新建纯动画过渡帧（不受自动吸附限制 · K）"
         @click="blurOnMouseClick($event); insertKeyframeAt(playback.playheadMs.value, { withStep: false })"
       >
         + 在此处插帧
@@ -391,7 +425,7 @@ onBeforeUnmount(() => {
         type="button"
         class="btn small primary"
         :disabled="structureBusy"
-        title="手动在此处新建关键帧与绑定步骤（不受自动吸附限制）"
+        title="手动在此处新建关键帧与绑定步骤（不受自动吸附限制 · Shift+K）"
         @click="blurOnMouseClick($event); insertKeyframeAt(playback.playheadMs.value, { withStep: true })"
       >
         + 在此处建步骤

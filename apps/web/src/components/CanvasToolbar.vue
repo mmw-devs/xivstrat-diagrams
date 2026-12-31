@@ -99,7 +99,7 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
         <button
           class="btn flat icon nav-btn"
           type="button"
-          title="上一帧 ([)"
+          title="上一帧 (,)"
           aria-label="上一帧"
           :disabled="playback.playing.value || currentFrameIndex <= 0 && !playback.isBetweenKeyframes.value"
           @click="selectRelativeFrame($event, -1)"
@@ -114,7 +114,7 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
         <button
           class="btn flat icon nav-btn"
           type="button"
-          title="下一帧 (])"
+          title="下一帧 (.)"
           aria-label="下一帧"
           :disabled="playback.playing.value || (currentFrameIndex < 0 || currentFrameIndex >= sortedKeyframes.length - 1) && !playback.isBetweenKeyframes.value"
           @click="selectRelativeFrame($event, 1)"
@@ -122,22 +122,22 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
       </div>
       <span class="spacer"></span>
       <button class="btn small path-entry" :disabled="!editable || !!path.unavailable || dragging"
-        :title="editable ? (path.unavailable || '绘制选中对象在两帧之间的移动路径') : '请先回到关键帧再绘制路径'" @click="path.begin">
+        :title="editable ? (path.unavailable || '绘制选中对象在两帧之间的移动路径 (P)') : '请先回到关键帧再绘制路径'" @click="path.begin">
         <UiIcon name="route" :size="16" />绘制路径
       </button>
     </template>
 
     <button class="btn small snap-toggle" aria-label="网格吸附" :aria-pressed="snapEnabled" :disabled="playback.playing.value"
-      :title="snapEnabled ? '已开启网格吸附，按住 Alt 可自由移动' : '吸附到最近的网格交点'" @click="blurOnMouseClick($event); emit('toggleSnap')">
+      :title="snapEnabled ? '已开启网格吸附 (Shift+G)，按住 Alt 可自由移动' : '吸附到最近的网格交点 (Shift+G)'" @click="blurOnMouseClick($event); emit('toggleSnap')">
       <UiIcon name="magnet" :size="16" />吸附
     </button>
-    <button v-if="routing" class="btn small primary" title="结束路径编辑（Esc）" @click="blurOnMouseClick($event); path.finish()"><UiIcon name="check" :size="15" />完成</button>
+    <button v-if="routing" class="btn small primary" title="结束路径编辑（P / Esc）" @click="blurOnMouseClick($event); path.finish()"><UiIcon name="check" :size="15" />完成</button>
     <template v-else>
       <button class="btn small trail-toggle" aria-label="运动尾迹" :aria-pressed="effectiveTrailMode !== 'off'"
         :title="`运动尾迹：${trailLabel}（点击切换：${playback.playing.value ? '拖尾' : '选中'} / 全员 / 关）`" @click="blurOnMouseClick($event); emit('cycleTrail')">
         <UiIcon name="trail" :size="15" /><span class="trail-text">{{ trailLabel }}</span>
       </button>
-      <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线" aria-label="辅助线" @click="blurOnMouseClick($event); emit('toggleGrid')">
+      <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线 (G)" aria-label="辅助线" @click="blurOnMouseClick($event); emit('toggleGrid')">
         <UiIcon name="grid" :size="17" />
       </button>
       <button class="btn flat icon focus-btn" :aria-pressed="focused" title="切换专注模式" aria-label="专注模式" @click="blurOnMouseClick($event); emit('focusMode')">

@@ -10,6 +10,7 @@ import AssetPanel from "../components/AssetPanel.vue";
 import ObjectPropertiesPanel from "../components/ObjectPropertiesPanel.vue";
 import CanvasPanel from "../components/CanvasPanel.vue";
 import ArenaSettingsPanel from "../components/ArenaSettingsPanel.vue";
+import ContextMenu from "../components/ContextMenu.vue";
 
 const props = defineProps<{ id: string }>();
 
@@ -130,6 +131,7 @@ watch(() => editor.path.editing, (editing) => {
           <button class="btn danger" @click="confirmDelete">确认删除</button>
         </div>
       </dialog>
+      <ContextMenu />
     </template>
   </main>
 </template>

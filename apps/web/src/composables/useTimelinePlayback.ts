@@ -250,6 +250,13 @@ export function useTimelinePlayback(
     if (first) selection.selectKeyframe(first.id);
   }
 
+  function jumpToEnd(): void {
+    if (playing.value) pause();
+    playheadMs.value = duration.value;
+    const last = selection.sortedKeyframes.value.at(-1);
+    if (last) selection.selectKeyframe(last.id);
+  }
+
   function stepKeyframe(delta: -1 | 1): void {
     if (playing.value) pause();
     const sorted = selection.sortedKeyframes.value;
@@ -343,6 +350,7 @@ export function useTimelinePlayback(
     togglePlay,
     scrubTo,
     restart,
+    jumpToEnd,
     stepKeyframe,
     snapToNearestKeyframe,
   };
