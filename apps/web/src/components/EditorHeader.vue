@@ -72,6 +72,7 @@ const {
   selfName,
   copyNotice,
   helpOpen,
+  floatingPanels,
   onTitleChange,
   onNameChange,
   copyText,
@@ -136,6 +137,13 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
       <i class="divider"></i>
       <button class="btn flat icon" :disabled="!canUndo" title="撤销 Ctrl/⌘ + Z" aria-label="撤销" @click="doUndo"><UiIcon name="undo" /></button>
       <button class="btn flat icon" :disabled="!canRedo" title="重做 Ctrl/⌘ + Shift + Z" aria-label="重做" @click="doRedo"><UiIcon name="redo" /></button>
+      <button
+        v-if="floatingPanels.hasCustomLayout.value"
+        class="btn flat small reset-layout-btn"
+        type="button"
+        title="将所有悬浮窗恢复默认位置并展开"
+        @click="floatingPanels.resetAllPanels()"
+      >复位布局</button>
     </div>
     <span class="spacer"></span>
     <span v-if="localMode" class="status" :class="{ warn: !localStored }" title="关闭标签页前请导出 JSON 或创建协作场景">

@@ -445,6 +445,13 @@ export function buildCanvasBlankContextMenu(
       disabled: editor.viewport.isDefault.value,
       action: () => editor.viewport.resetViewport(),
     },
+    {
+      type: "item",
+      id: "reset-floating-layout",
+      label: "重置悬浮窗布局",
+      disabled: !editor.floatingPanels.hasCustomLayout.value,
+      action: () => editor.floatingPanels.resetAllPanels(),
+    },
   ];
 }
 

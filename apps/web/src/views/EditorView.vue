@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { provide, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { navigate } from "../navigation";
 import { editorKey } from "../composables/editorContext";
 import { useEditor } from "../composables/useEditor";
@@ -32,6 +32,7 @@ const active = ref<Tab>("canvas");
 const focused = ref(false);
 const confirmDialog = ref<HTMLDialogElement>();
 const inspector = ref<HTMLElement>();
+const workspaceRef = ref<HTMLElement>();
 
 const {
   selectedObjectId,
@@ -46,7 +47,21 @@ const {
   issues,
   downloadDraft,
   recoverToValid,
+  floatingPanels,
+  contextMenu,
 } = editor;
+
+function onWindowResize(): void {
+  floatingPanels.reclampAllPanels(workspaceRef.value ?? null);
+}
+
+onMounted(() => {
+  window.addEventListener("resize", onWindowResize);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", onWindowResize);
+});
 
 watch(pendingDelete, (pending) => {
   if (pending) confirmDialog.value?.showModal();
@@ -93,27 +108,80 @@ watch(() => editor.path.editing, (editing) => {
         </div>
       </div>
 
-      <div class="editor-workspace" :class="'show-' + active">
+      <div ref="workspaceRef" class="editor-workspace" :class="'show-' + active">
         <CanvasPanel
           :focused="focused"
           @focus-mode="focused = !focused"
         />
-        <aside class="side-panel left-panel glass-surface" data-panel-id="assets" aria-label="素材与对象">
-          <div class="floating-panel-head" data-panel-handle="assets">
+        <aside
+          class="side-panel left-panel glass-surface"
+          :class="{
+            'is-dragging-panel': floatingPanels.draggingId.value === 'assets',
+            'is-collapsed': floatingPanels.collapsed.value.assets,
+          }"
+          :style="floatingPanels.panelStyle('assets')"
+          data-panel-id="assets"
+          aria-label="素材与对象"
+          @pointerdown.capture="floatingPanels.bringToFront('assets')"
+        >
+          <div
+            class="floating-panel-head"
+            data-panel-handle="assets"
+            title="拖动移动面板，双击归位"
+            @pointerdown="floatingPanels.startPanelDrag('assets', $event, { onDragStart: contextMenu.closeMenu })"
+            @dblclick="floatingPanels.resetPanel('assets')"
+          >
             <span class="panel-grip" aria-hidden="true"></span>
-            <span class="floating-panel-title">素材与对象</span>
+            <span class="floating-panel-title grow">素材与对象</span>
+            <button
+              type="button"
+              class="panel-collapse-btn"
+              :title="floatingPanels.collapsed.value.assets ? '展开面板' : '折叠面板'"
+              :aria-label="floatingPanels.collapsed.value.assets ? '展开素材与对象面板' : '折叠素材与对象面板'"
+              :aria-expanded="!floatingPanels.collapsed.value.assets"
+              @click.stop="floatingPanels.toggleCollapsed('assets')"
+            >
+              <UiIcon name="down" :size="14" :class="{ 'is-rotated': floatingPanels.collapsed.value.assets }" />
+            </button>
           </div>
           <div class="side-panel-scroll">
             <AssetPanel @added="active = 'canvas'" />
             <ObjectListPanel />
           </div>
         </aside>
-        <aside class="side-panel right-panel glass-surface" data-panel-id="inspector" aria-label="编辑属性">
-          <div class="inspector-tabs" data-panel-handle="inspector">
+        <aside
+          class="side-panel right-panel glass-surface"
+          :class="{
+            'is-dragging-panel': floatingPanels.draggingId.value === 'inspector',
+            'is-collapsed': floatingPanels.collapsed.value.inspector,
+          }"
+          :style="floatingPanels.panelStyle('inspector')"
+          data-panel-id="inspector"
+          aria-label="编辑属性"
+          @pointerdown.capture="floatingPanels.bringToFront('inspector')"
+        >
+          <div
+            class="inspector-tabs"
+            data-panel-handle="inspector"
+            title="拖动移动面板，双击归位"
+            @pointerdown="floatingPanels.startPanelDrag('inspector', $event, { onDragStart: contextMenu.closeMenu })"
+            @dblclick="floatingPanels.resetPanel('inspector')"
+          >
             <span class="panel-grip" aria-hidden="true"></span>
             <button v-for="tab in inspectorTabs" :key="tab.id" type="button"
               class="tab-btn" :aria-pressed="active === tab.id || (tab.id === 'props' && (active === 'canvas' || active === 'objects'))"
               @click="active = tab.id">{{ tab.label }}</button>
+            <span class="spacer"></span>
+            <button
+              type="button"
+              class="panel-collapse-btn"
+              :title="floatingPanels.collapsed.value.inspector ? '展开面板' : '折叠面板'"
+              :aria-label="floatingPanels.collapsed.value.inspector ? '展开属性面板' : '折叠属性面板'"
+              :aria-expanded="!floatingPanels.collapsed.value.inspector"
+              @click.stop="floatingPanels.toggleCollapsed('inspector')"
+            >
+              <UiIcon name="down" :size="14" :class="{ 'is-rotated': floatingPanels.collapsed.value.inspector }" />
+            </button>
           </div>
           <div ref="inspector" class="inspector">
             <ArenaSettingsPanel v-if="active === 'arena'" />
@@ -181,13 +249,38 @@ watch(() => editor.path.editing, (editing) => {
 .side-panel {
   position: absolute;
   top: var(--dock-gap);
-  bottom: var(--dock-gap);
+  max-height: calc(100% - var(--dock-gap) * 2);
   z-index: 20;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+.side-panel.is-collapsed .side-panel-scroll,
+.side-panel.is-collapsed .inspector {
+  display: none;
+}
+.panel-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+}
+.panel-collapse-btn:hover {
+  background: rgba(60, 50, 41, 0.08);
+  color: var(--text);
+}
+.panel-collapse-btn :deep(.is-rotated) {
+  transform: rotate(-90deg);
 }
 .left-panel { left: var(--dock-gap); width: var(--dock-left); }
 .right-panel { right: var(--dock-gap); width: var(--dock-right); }
@@ -263,12 +356,17 @@ dialog::backdrop { background: rgba(39, 29, 24, 0.34); backdrop-filter: blur(2px
   .side-panel {
     position: static;
     width: auto;
+    max-height: none;
     flex: 1;
     margin: 8px 8px 0;
     border-radius: 14px;
+    transform: none !important;
   }
   .floating-panel-head .panel-grip,
-  .inspector-tabs .panel-grip { display: none; }
+  .inspector-tabs .panel-grip,
+  .panel-collapse-btn { display: none; }
+  .side-panel.is-collapsed .side-panel-scroll,
+  .side-panel.is-collapsed .inspector { display: block; }
   .mobile-tabs {
     display: flex;
     flex: none;

@@ -12,6 +12,7 @@ const {
   path,
   playback,
   contextMenu,
+  floatingPanels,
   steps,
   sortedKeyframes,
   selectedKeyframeId,
@@ -250,8 +251,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="timeline-card glass-surface" data-panel-id="timeline">
-    <div class="timeline-head" data-panel-handle="timeline">
+  <div
+    class="timeline-card glass-surface"
+    data-panel-id="timeline"
+    :class="{ 'is-dragging-panel': floatingPanels.draggingId.value === 'timeline' }"
+    :style="floatingPanels.panelStyle('timeline')"
+    @pointerdown.capture="floatingPanels.bringToFront('timeline')"
+  >
+    <div
+      class="timeline-head"
+      data-panel-handle="timeline"
+      title="拖动此处移动时间轴，双击归位"
+      @pointerdown="floatingPanels.startPanelDrag('timeline', $event, { onDragStart: contextMenu.closeMenu })"
+      @dblclick="floatingPanels.resetPanel('timeline')"
+    >
       <span class="panel-grip timeline-grip" aria-hidden="true"></span>
       <button
         class="btn primary icon preview"
@@ -854,6 +867,9 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (max-width: 920px) {
+  .timeline-card { transform: none !important; }
 }
 @media (max-width: 640px) {
   .timeline-card { padding: 8px 10px; border-radius: 14px; }

@@ -64,6 +64,8 @@ const {
 
 <style scoped>
 .canvas-status {
+  position: relative;
+  z-index: 15;
   pointer-events: auto;
   display: flex;
   align-items: center;

@@ -73,7 +73,21 @@ button { -webkit-tap-highlight-color: transparent; }
   flex: none;
   opacity: 0.48;
   background: radial-gradient(circle, #7e7466 1.2px, transparent 1.6px) 0 0 / 5px 5px repeat;
-  pointer-events: none;
+  pointer-events: auto;
+}
+[data-panel-handle] {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.is-dragging-panel {
+  cursor: grabbing !important;
+  box-shadow: 0 18px 42px rgba(46, 36, 24, 0.2), 0 4px 10px rgba(46, 36, 24, 0.1), inset 0 1px 0 var(--paper-highlight);
+  border-color: var(--accent-border);
+  user-select: none;
+}
+.is-dragging-panel [data-panel-handle] {
+  cursor: grabbing;
 }
 @supports not (backdrop-filter: blur(1px)) {
   .glass-surface, .glass-bar { background: rgba(255, 252, 244, 0.96); }

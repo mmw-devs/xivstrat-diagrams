@@ -298,13 +298,13 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
 .canvas-column {
   position: absolute;
   inset: 0;
-  z-index: 1;
   min-width: 0;
   min-height: 0;
 }
 .stage-area {
   position: absolute;
   inset: 0;
+  z-index: 1;
   overflow: hidden;
   padding:
     calc(var(--dock-top, 62px) + var(--dock-gap, 12px))
@@ -329,18 +329,15 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
   top: var(--dock-gap, 12px);
   left: calc(var(--dock-left, 0px) + var(--dock-gap, 12px) * 2);
   right: calc(var(--dock-right, 0px) + var(--dock-gap, 12px) * 2);
-  z-index: 25;
   display: flex;
   justify-content: center;
   pointer-events: none;
-  container-type: inline-size;
 }
 .floating-bottom-slot {
   position: absolute;
   bottom: var(--dock-gap, 12px);
   left: calc(var(--dock-left, 0px) + var(--dock-gap, 12px) * 2);
   right: calc(var(--dock-right, 0px) + var(--dock-gap, 12px) * 2);
-  z-index: 25;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -8,6 +8,7 @@ import { useTimelinePlayback } from "./useTimelinePlayback";
 import { useCanvasDrag } from "./useCanvasDrag";
 import { usePathEditor } from "./usePathEditor";
 import { useContextMenu } from "./useContextMenu";
+import { useFloatingPanels } from "./useFloatingPanels";
 import { round1 } from "./utils";
 
 export function useEditor(id: string) {
@@ -17,6 +18,7 @@ export function useEditor(id: string) {
   const viewport = useCanvasViewport();
   const playback = useTimelinePlayback(room.scene, selection, canvasMode);
   const contextMenu = useContextMenu();
+  const floatingPanels = useFloatingPanels();
   const helpOpen = ref(false);
   const actions = useEditorActions(id, room, selection, playback);
   const drag = useCanvasDrag(room, selection, canvasMode, playback, actions.ensureEditableKeyframeForEdit);
@@ -299,6 +301,7 @@ export function useEditor(id: string) {
     viewport,
     playback,
     contextMenu,
+    floatingPanels,
     helpOpen,
     previewing: canvasMode.previewing,
     path,
