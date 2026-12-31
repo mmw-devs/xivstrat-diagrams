@@ -1,8 +1,9 @@
-import { onBeforeUnmount, onMounted, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useSceneRoom } from "./useSceneRoom";
 import { useEditorSelection } from "./useEditorSelection";
 import { useEditorActions } from "./useEditorActions";
 import { useCanvasMode } from "./useCanvasMode";
+import { useCanvasViewport } from "./useCanvasViewport";
 import { useCanvasDrag } from "./useCanvasDrag";
 import { usePathEditor } from "./usePathEditor";
 import { round1 } from "./utils";
@@ -11,6 +12,8 @@ export function useEditor(id: string) {
   const room = useSceneRoom(id);
   const selection = useEditorSelection(room.scene, room.uiError);
   const canvasMode = useCanvasMode();
+  const viewport = useCanvasViewport();
+  const helpOpen = ref(false);
   const actions = useEditorActions(id, room, selection);
   const drag = useCanvasDrag(room, selection, canvasMode);
   const path = usePathEditor(room, selection, canvasMode);
@@ -40,9 +43,41 @@ export function useEditor(id: string) {
 
   function onKeydown(event: KeyboardEvent): void {
     const modeKind = canvasMode.mode.value.kind;
-    if (modeKind === "preview" || isTypingTarget(event.target) || document.querySelector("dialog[open]")) return;
+    if (isTypingTarget(event.target)) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
+
+    if (!mod && !event.altKey && event.key === "?") {
+      event.preventDefault();
+      helpOpen.value = !helpOpen.value;
+      return;
+    }
+
+    if (modeKind === "preview" || document.querySelector("dialog[open]")) return;
+
+    if (event.code === "Space" && !mod && !event.altKey && (event.target as HTMLElement | null)?.tagName !== "BUTTON") {
+      viewport.setSpaceHeld(true);
+      event.preventDefault();
+      return;
+    }
+
+    if (!mod && !event.altKey) {
+      if (event.key === "+" || event.key === "=") {
+        viewport.zoomIn();
+        event.preventDefault();
+        return;
+      }
+      if (event.key === "-" || event.key === "_") {
+        viewport.zoomOut();
+        event.preventDefault();
+        return;
+      }
+      if (event.key === "0") {
+        viewport.resetViewport();
+        event.preventDefault();
+        return;
+      }
+    }
 
     if (event.key === "Escape") {
       if (modeKind === "path-edit") {
@@ -70,7 +105,7 @@ export function useEditor(id: string) {
 
     if (!room.scene.value) return;
 
-    if (modeKind === "dragging-objects" || modeKind === "marquee") return;
+    if (modeKind === "dragging-objects" || modeKind === "marquee" || modeKind === "transforming") return;
 
     if (modeKind === "path-edit") {
       if (mod || event.altKey) return;
@@ -117,8 +152,24 @@ export function useEditor(id: string) {
     }
   }
 
-  onMounted(() => window.addEventListener("keydown", onKeydown));
-  onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
+  function onKeyup(event: KeyboardEvent): void {
+    if (event.code === "Space") viewport.setSpaceHeld(false);
+  }
+
+  function onWindowBlur(): void {
+    viewport.setSpaceHeld(false);
+  }
+
+  onMounted(() => {
+    window.addEventListener("keydown", onKeydown);
+    window.addEventListener("keyup", onKeyup);
+    window.addEventListener("blur", onWindowBlur);
+  });
+  onBeforeUnmount(() => {
+    window.removeEventListener("keydown", onKeydown);
+    window.removeEventListener("keyup", onKeyup);
+    window.removeEventListener("blur", onWindowBlur);
+  });
 
   return {
     ...room,
@@ -126,6 +177,8 @@ export function useEditor(id: string) {
     ...actions,
     ...drag,
     canvasMode,
+    viewport,
+    helpOpen,
     previewing: canvasMode.previewing,
     path,
     round1,

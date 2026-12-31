@@ -11,6 +11,7 @@ import ObjectPropertiesPanel from "../components/ObjectPropertiesPanel.vue";
 import CanvasPanel from "../components/CanvasPanel.vue";
 import KeyframePanel from "../components/KeyframePanel.vue";
 import StepPanel from "../components/StepPanel.vue";
+import ArenaSettingsPanel from "../components/ArenaSettingsPanel.vue";
 
 const props = defineProps<{ id: string }>();
 
@@ -24,7 +25,13 @@ const tabs = [
   { id: "keyframes", label: "关键帧", icon: "frame" },
   { id: "steps", label: "步骤", icon: "steps" },
 ] as const;
-type Tab = (typeof tabs)[number]["id"];
+const inspectorTabs = [
+  { id: "props", label: "属性" },
+  { id: "arena", label: "场地" },
+  { id: "keyframes", label: "关键帧" },
+  { id: "steps", label: "步骤" },
+] as const;
+type Tab = (typeof tabs)[number]["id"] | "arena";
 const active = ref<Tab>("canvas");
 const focused = ref(false);
 const confirmDialog = ref<HTMLDialogElement>();
@@ -103,15 +110,19 @@ watch(() => editor.path.editing, (editing) => {
         />
         <aside class="side-panel right-panel" aria-label="编辑属性">
           <div class="inspector-tabs">
-            <button v-for="tab in tabs.slice(2)" :key="tab.id" type="button"
+            <button v-for="tab in inspectorTabs" :key="tab.id" type="button"
               class="tab-btn" :aria-pressed="active === tab.id || (tab.id === 'props' && (active === 'canvas' || active === 'objects'))"
               @click="active = tab.id">{{ tab.label }}</button>
           </div>
           <div ref="inspector" class="inspector">
-            <KeyframePanel v-if="active === 'keyframes'" />
+            <ArenaSettingsPanel v-if="active === 'arena'" />
+            <KeyframePanel v-else-if="active === 'keyframes'" />
             <StepPanel v-else-if="active === 'steps'" />
             <ObjectPropertiesPanel v-else-if="selectedObjectId" />
-            <div v-else class="empty muted"><UiIcon name="cursor" :size="26" /><p>选择场地或列表中的对象以编辑属性</p></div>
+            <div v-else class="empty-inspector">
+              <div class="empty muted"><UiIcon name="cursor" :size="26" /><p>选择场地或列表中的对象以编辑属性</p></div>
+              <ArenaSettingsPanel />
+            </div>
           </div>
         </aside>
       </div>
@@ -146,7 +157,8 @@ watch(() => editor.path.editing, (editing) => {
 .tab-btn { border: 0; background: none; padding: 0 5px; height: 46px; font-size: 14px; cursor: pointer; color: var(--muted); }
 .tab-btn:hover { color: var(--accent); }
 .tab-btn[aria-pressed=true] { color: var(--accent-strong); box-shadow: inset 0 -3px var(--accent); font-weight: 600; }
-.empty { padding: 48px 10px; text-align: center; }
+.empty { padding: 28px 10px 18px; text-align: center; }
+.empty-inspector { display: flex; flex-direction: column; gap: 12px; }
 .mobile-tabs { display: none; }
 dialog { max-width: min(91vw, 440px); border-radius: var(--radius); border: 1px solid var(--border); color: var(--text); background: var(--surface); padding: 22px; overflow-wrap: anywhere; }
 dialog p { margin: 12px 0 20px; }

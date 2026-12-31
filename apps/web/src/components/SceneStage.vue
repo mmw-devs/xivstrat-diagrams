@@ -18,6 +18,7 @@ withDefaults(
     selectedIds?: readonly string[];
     primarySelectedId?: string;
     activeWindowMs?: number;
+    zoom?: number;
     ariaLabel?: string;
   }>(),
   {
@@ -27,6 +28,7 @@ withDefaults(
     trailMode: "off",
     selectedIds: () => [],
     primarySelectedId: "",
+    zoom: 1,
   },
 );
 </script>
@@ -38,6 +40,7 @@ withDefaults(
       :show-grid="showGrid"
       :show-snap-grid="showSnapGrid"
       :grid-divisions="gridDivisions"
+      :zoom="zoom"
     />
     <MotionTrailCanvas
       :scene="scene"
@@ -45,6 +48,7 @@ withDefaults(
       :mode="trailMode"
       :selected-ids="selectedIds"
       :active-window-ms="activeWindowMs"
+      :zoom="zoom"
     />
     <SceneSvgStage
       :scene="scene"

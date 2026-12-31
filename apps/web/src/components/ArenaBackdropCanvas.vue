@@ -11,11 +11,13 @@ const props = withDefaults(
     showGrid?: boolean;
     showSnapGrid?: boolean;
     gridDivisions?: number;
+    zoom?: number;
   }>(),
   {
     showGrid: true,
     showSnapGrid: false,
     gridDivisions: GRID_DIVISIONS,
+    zoom: 1,
   },
 );
 
@@ -151,8 +153,10 @@ function measure(): void {
   const canvas = canvasRef.value;
   if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  canvasSize.value = { width: rect.width, height: rect.height, dpr };
+  const baseWidth = canvas.clientWidth || rect.width;
+  const baseHeight = canvas.clientHeight || rect.height;
+  const dpr = Math.min((window.devicePixelRatio || 1) * Math.max(1, props.zoom), 4);
+  canvasSize.value = { width: baseWidth, height: baseHeight, dpr };
 }
 
 onMounted(() => {
@@ -168,6 +172,13 @@ onBeforeUnmount(() => {
   observer?.disconnect();
   observer = null;
 });
+
+watch(
+  () => props.zoom,
+  () => {
+    measure();
+  },
+);
 
 watch(
   [

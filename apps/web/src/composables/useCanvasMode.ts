@@ -12,6 +12,7 @@ export type CanvasMode =
   | { kind: "idle" }
   | { kind: "dragging-objects"; pointerId: number; anchorId: string }
   | { kind: "marquee"; pointerId: number }
+  | { kind: "transforming"; pointerId: number; objectId: string }
   | PathEditState
   | { kind: "preview"; returnTo: "idle" | PathEditState };
 
@@ -25,6 +26,7 @@ export function useCanvasMode() {
   const isIdle = computed(() => mode.value.kind === "idle");
   const isDraggingObjects = computed(() => mode.value.kind === "dragging-objects");
   const isMarquee = computed(() => mode.value.kind === "marquee");
+  const isTransforming = computed(() => mode.value.kind === "transforming");
   const isDragging = computed(
     () => mode.value.kind === "dragging-objects" || mode.value.kind === "marquee",
   );
@@ -54,8 +56,15 @@ export function useCanvasMode() {
     return true;
   }
 
+  function startTransform(pointerId: number, objectId: string): boolean {
+    if (mode.value.kind !== "idle") return false;
+    mode.value = { kind: "transforming", pointerId, objectId };
+    return true;
+  }
+
   function finishGesture(): void {
-    if (mode.value.kind === "dragging-objects" || mode.value.kind === "marquee") {
+    const kind = mode.value.kind;
+    if (kind === "dragging-objects" || kind === "marquee" || kind === "transforming") {
       mode.value = { kind: "idle" };
     }
   }
@@ -125,6 +134,7 @@ export function useCanvasMode() {
     isDragging,
     isDraggingObjects,
     isMarquee,
+    isTransforming,
     isPathEditing,
     isPreviewing,
     hasActivePathSession,
@@ -132,6 +142,7 @@ export function useCanvasMode() {
     previewing,
     startObjectDrag,
     startMarquee,
+    startTransform,
     finishGesture,
     enterPathEdit,
     setPathTool,

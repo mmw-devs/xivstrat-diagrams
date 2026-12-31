@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref } from "vue";
+import { nextTick, ref, watch } from "vue";
 import UiIcon from "./UiIcon.vue";
 import BrandLink from "./BrandLink.vue";
 import SceneFilePanel from "./SceneFilePanel.vue";
@@ -31,6 +31,7 @@ const {
   members,
   selfName,
   copyNotice,
+  helpOpen,
   onTitleChange,
   onNameChange,
   copyText,
@@ -46,9 +47,25 @@ const panel = ref<keyof typeof titles>();
 
 async function show(name: keyof typeof titles) {
   panel.value = name;
+  if (name === "help") helpOpen.value = true;
   await nextTick();
-  dialog.value?.showModal();
+  if (!dialog.value?.open) dialog.value?.showModal();
 }
+
+function onDialogClose(): void {
+  if (panel.value === "help") helpOpen.value = false;
+  panel.value = undefined;
+}
+
+watch(helpOpen, async (open) => {
+  if (open && panel.value !== "help") {
+    panel.value = "help";
+    await nextTick();
+    if (!dialog.value?.open) dialog.value?.showModal();
+  } else if (!open && panel.value === "help" && dialog.value?.open) {
+    dialog.value.close();
+  }
+});
 
 function onSelfNameInput(event: Event): void {
   selfName.value = (event.target as HTMLInputElement).value;
@@ -100,7 +117,7 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
     </button>
   </header>
 
-  <dialog ref="dialog" aria-labelledby="dialog-title" @close="panel = undefined" @click.self="dialog?.close()">
+  <dialog ref="dialog" aria-labelledby="dialog-title" @close="onDialogClose" @click.self="dialog?.close()">
     <section v-if="panel" class="dialog-body stack">
       <header class="row">
         <h2 id="dialog-title" class="grow">{{ titles[panel] }}</h2>
@@ -186,10 +203,11 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
         <p v-else>修改会实时同步。仅分享只读链接即可让队友观看。编辑链接允许修改，管理链接可轮换编辑凭证或删除场景。</p>
         <p>拖动素材到场地，或点击素材放到中心。点选对象可修改属性，拖动空白处可框选。添加关键帧后移动对象，在属性中设置进入该帧的过渡。</p>
         <p>开启「吸附」后，拖动对象、放置素材和编辑路径会对齐网格交点。多选拖动保持队形。按住 Alt 临时关闭吸附，方向键仍可微调。</p>
-        <p>选中对象后点击「绘制路径」。点空白追加途经点，点线段插入，拖动编号点或终点可调整路线。切到「手绘」按住拖动，松手会重画整段。每次修改都可撤销。</p>
+        <p>选中对象后点击「绘制路径」。点空白追加途经点，点线段插入，拖动编号点或终点可调整路线。切到「手绘」按住拖动，松手会重画整段。点「曲线」可在折线与平滑样条间切换，属性面板支持设置缓动曲线。每次修改都可撤销。</p>
+        <p>选中圆形、环形、扇形或直线范围时，可直接拖动边缘手柄调整半径/长度，拖动黄色手柄旋转朝向（按住 Shift 吸附 15°）。右侧「场地」标签可设置高分辨率副本背景图与比例尺。</p>
         <p>步骤控制讲解顺序。编辑时点击步骤会选择最近的关键帧，试播时则跳到步骤的准确时间。</p>
         <hr />
-        <div v-for="[keys, action] in [['Shift + 点击','加选或取消选择'],['方向键','微调位置，按住 Shift 移动 10 单位'],['Ctrl / ⌘ + D','复制所选对象'],['Delete','删除选中途经点或主选对象'],['Ctrl / ⌘ + Z','撤销属性、位置或路径修改'],['Ctrl / ⌘ + Shift + Z','重做'],['Esc','退出路径编辑、取消确认或清空选区']]" :key="keys" class="row">
+        <div v-for="[keys, action] in [['Shift + 点击','加选或取消选择'],['方向键','微调位置，按住 Shift 移动 10 单位'],['Ctrl / ⌘ + 滚轮 / + -','缩放画布，按 0 重置视图'],['Space + 拖动 / 中键','平移画布'],['Shift + 旋转手柄','角度吸附 15°'],['Ctrl / ⌘ + D','复制所选对象'],['Delete','删除选中途经点或主选对象'],['Ctrl / ⌘ + Z','撤销属性、位置或路径修改'],['Ctrl / ⌘ + Shift + Z','重做'],['?','打开或关闭操作指南与快捷键'],['Esc','退出路径编辑、取消确认或清空选区']]" :key="keys" class="row">
           <span class="grow">{{ action }}</span><kbd>{{ keys }}</kbd>
         </div>
       </template>

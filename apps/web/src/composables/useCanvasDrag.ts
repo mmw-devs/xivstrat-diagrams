@@ -7,10 +7,10 @@ import { clamp, round1 } from "./utils";
 import { moveOffset, type DragItem } from "../gridSnap";
 
 interface MarqueeRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
 }
 
 type DragMode = "move" | "marquee" | null;
@@ -131,20 +131,16 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection, canva
 
   function updateMarqueeRect(): void {
     const current = room.scene.value;
-    const svg = svgRect();
-    const stage = stageRect();
-    if (!current || !svg || !stage) return;
+    if (!current || !(current.arena.width > 0 && current.arena.height > 0)) return;
     const minX = Math.min(marqueeStart.x, marqueeCurrent.x);
     const maxX = Math.max(marqueeStart.x, marqueeCurrent.x);
     const minY = Math.min(marqueeStart.y, marqueeCurrent.y);
     const maxY = Math.max(marqueeStart.y, marqueeCurrent.y);
-    const left = svg.left - stage.left + (minX / current.arena.width) * svg.width;
-    const top = svg.top - stage.top + (minY / current.arena.height) * svg.height;
     marqueeRect.value = {
-      left,
-      top,
-      width: ((maxX - minX) / current.arena.width) * svg.width,
-      height: ((maxY - minY) / current.arena.height) * svg.height,
+      leftPct: (minX / current.arena.width) * 100,
+      topPct: (minY / current.arena.height) * 100,
+      widthPct: ((maxX - minX) / current.arena.width) * 100,
+      heightPct: ((maxY - minY) / current.arena.height) * 100,
     };
   }
 

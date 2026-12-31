@@ -78,5 +78,18 @@ test("拆分后的领域动作支持无 DOM Event 的类型化调用与校验", 
   assert.equal(editor.setStepTitle(step.id, "  分散  ", step.title), "分散");
   assert.equal(editor.steps.value.at(-1)?.title, "分散");
 
+  // 场地背景图与比例尺设置
+  assert.equal(editor.setArenaBackground("  arenas/m5s-p2.webp  "), "arenas/m5s-p2.webp");
+  assert.equal(editor.scene.value?.arena.background?.assetId, "arenas/m5s-p2.webp");
+  assert.equal(editor.setArenaBackground(""), "");
+  assert.equal(editor.scene.value?.arena.background, undefined);
+
+  assert.equal(editor.setArenaMetersPerUnit("15"), "15");
+  assert.equal(editor.scene.value?.arena.metersPerUnit, 15);
+  assert.equal(editor.setArenaMetersPerUnit("-2"), "15");
+  assert.match(editor.uiError.value, /比例尺/);
+  assert.equal(editor.setArenaMetersPerUnit(""), "");
+  assert.equal(editor.scene.value?.arena.metersPerUnit, undefined);
+
   unmount();
 });

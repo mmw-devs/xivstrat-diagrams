@@ -10,6 +10,7 @@ import CanvasToolbar from "./CanvasToolbar.vue";
 import CanvasStatusBar from "./CanvasStatusBar.vue";
 import RemotePresenceLayer from "./RemotePresenceLayer.vue";
 import SceneStage from "./SceneStage.vue";
+import TransformOverlay from "./TransformOverlay.vue";
 import TimelinePanel from "./TimelinePanel.vue";
 import PlayerPanel from "./PlayerPanel.vue";
 import PathOverlay from "./PathOverlay.vue";
@@ -33,6 +34,7 @@ const {
   members,
   room,
   dragging,
+  viewport,
   snapEnabled,
   shouldSnap,
   marqueeRect,
@@ -44,12 +46,68 @@ const {
   onCanvasPointerLeave,
 } = editor;
 
+const stageAreaRef = ref<HTMLElement | null>(null);
 const stageRef = ref<HTMLElement | null>(null);
 const assetDragOver = ref(false);
 const grid = ref(true);
 // 策略 A：编辑器默认只显示选中对象的运动尾迹，避免遮挡视线。
 const trailMode = ref<TrailMode>("selected");
 const routing = computed(() => !showPlayer.value && path.editing && !!path.segment);
+
+const stageHostStyle = computed(() => ({
+  "--arena-ratio": arenaRatio.value,
+  "--grid-divisions": GRID_DIVISIONS,
+  transform: `translate(${viewport.panX.value}px, ${viewport.panY.value}px) scale(${viewport.zoom.value})`,
+}));
+
+interface PanSession {
+  pointerId: number;
+  lastX: number;
+  lastY: number;
+}
+let panSession: PanSession | null = null;
+
+function onStageWheel(event: WheelEvent): void {
+  if (!(event.ctrlKey || event.metaKey)) return;
+  event.preventDefault();
+  const area = stageAreaRef.value;
+  if (!area) return;
+  const rect = area.getBoundingClientRect();
+  const offsetX = event.clientX - (rect.left + rect.width / 2);
+  const offsetY = event.clientY - (rect.top + rect.height / 2);
+  const factor = Math.exp(-event.deltaY * 0.002);
+  viewport.zoomAt(viewport.zoom.value * factor, offsetX, offsetY);
+}
+
+function onPanPointerDownCapture(event: PointerEvent): void {
+  const isMiddle = event.button === 1;
+  const isSpacePan = event.button === 0 && viewport.spaceHeld.value;
+  if (!isMiddle && !isSpacePan) return;
+  const area = stageAreaRef.value;
+  if (!area) return;
+  panSession = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
+  viewport.panning.value = true;
+  area.setPointerCapture(event.pointerId);
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function onPanPointerMove(event: PointerEvent): void {
+  if (!panSession || panSession.pointerId !== event.pointerId) return;
+  const dx = event.clientX - panSession.lastX;
+  const dy = event.clientY - panSession.lastY;
+  panSession.lastX = event.clientX;
+  panSession.lastY = event.clientY;
+  viewport.panBy(dx, dy);
+}
+
+function onPanPointerUp(event: PointerEvent): void {
+  if (!panSession || panSession.pointerId !== event.pointerId) return;
+  const area = stageAreaRef.value;
+  if (area?.hasPointerCapture(event.pointerId)) area.releasePointerCapture(event.pointerId);
+  panSession = null;
+  viewport.panning.value = false;
+}
 
 function cycleTrailMode(): void {
   if (trailMode.value === "selected") trailMode.value = "all";
@@ -156,8 +214,18 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
     />
     <PlayerPanel v-if="showPlayer" ref="player" :scene="scene" :initial-time-ms="previewStart" :show-steps="false" />
     <template v-else>
-      <div class="stage-area" :class="{ routing: path.editing }">
-        <div class="stage-host" :style="{ '--arena-ratio': arenaRatio, '--grid-divisions': GRID_DIVISIONS }">
+      <div
+        ref="stageAreaRef"
+        class="stage-area"
+        :class="{ routing: path.editing, 'space-pan': viewport.spaceHeld.value, panning: viewport.panning.value }"
+        @wheel="onStageWheel"
+        @pointerdown.capture="onPanPointerDownCapture"
+        @pointermove="onPanPointerMove"
+        @pointerup="onPanPointerUp"
+        @pointercancel="onPanPointerUp"
+        @lostpointercapture="onPanPointerUp"
+      >
+        <div class="stage-host" :style="stageHostStyle">
           <div
             ref="stageRef"
             class="editor-stage"
@@ -183,6 +251,7 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
               :trail-mode="path.editing ? 'off' : trailMode"
               :selected-ids="selectedObjectIds"
               :primary-selected-id="selectedObjectId"
+              :zoom="viewport.zoom.value"
             />
           </div>
           <RemotePresenceLayer
@@ -190,15 +259,16 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
             :show-player="showPlayer"
             :same-frame-editors="sameFrameEditors"
           />
+          <TransformOverlay v-if="!path.editing" />
           <PathOverlay v-if="path.editing" />
           <div
             v-if="marqueeRect"
             class="marquee"
             :style="{
-              left: marqueeRect.left + 'px',
-              top: marqueeRect.top + 'px',
-              width: marqueeRect.width + 'px',
-              height: marqueeRect.height + 'px',
+              left: marqueeRect.leftPct + '%',
+              top: marqueeRect.topPct + '%',
+              width: marqueeRect.widthPct + '%',
+              height: marqueeRect.heightPct + '%',
             }"
           ></div>
         </div>
@@ -212,7 +282,9 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
 <style scoped>
 .canvas-column { container-type: inline-size; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .stage-area { flex: 1 1 0; min-height: 0; container-type: size; display: flex; align-items: center; justify-content: center; overflow: hidden; margin: 20px 20px 0; }
-.stage-host { position: relative; width: min(100cqw, calc(100cqh * var(--arena-ratio))); aspect-ratio: var(--arena-ratio); max-width: 100%; max-height: 100%; flex: 0 0 auto; }
+.stage-area.space-pan { cursor: grab; }
+.stage-area.panning { cursor: grabbing; }
+.stage-host { position: relative; width: min(100cqw, calc(100cqh * var(--arena-ratio))); aspect-ratio: var(--arena-ratio); max-width: 100%; max-height: 100%; flex: 0 0 auto; transform-origin: center center; }
 .editor-stage { position: relative; width: 100%; height: 100%; cursor: crosshair; touch-action: none; user-select: none; }
 .editor-stage :deep(g[data-id]) { cursor: grab; }
 .editor-stage :deep(g.is-selected) { filter: drop-shadow(0 0 1.3px white) drop-shadow(0 0 5px #81aaff); }

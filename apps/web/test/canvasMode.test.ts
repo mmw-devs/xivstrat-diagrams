@@ -89,3 +89,15 @@ test("resetToIdle 可从任意模式强制复位", () => {
   assert.ok(sm.isIdle.value);
   assert.equal(sm.hasActivePathSession.value, false);
 });
+
+test("transforming 状态仅允许从 idle 进入且与拖拽/路径编辑互斥", () => {
+  const sm = useCanvasMode();
+  assert.equal(sm.startTransform(7, "circle1"), true);
+  assert.ok(sm.isTransforming.value);
+  assert.equal(sm.isIdle.value, false);
+  assert.equal(sm.startObjectDrag(8, "MT"), false);
+  assert.equal(sm.startMarquee(9), false);
+  sm.finishGesture();
+  assert.ok(sm.isIdle.value);
+  assert.equal(sm.isTransforming.value, false);
+});

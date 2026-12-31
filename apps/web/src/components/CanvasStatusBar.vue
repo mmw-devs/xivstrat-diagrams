@@ -15,6 +15,7 @@ const {
   path,
   snapEnabled,
   previewOffset,
+  viewport,
 } = useEditorContext();
 </script>
 
@@ -44,14 +45,22 @@ const {
     <template v-else>
       <span v-if="selectedObject && sortedKeyframes.length < 2">添加关键帧后可绘制路径</span>
       <span v-else-if="snapEnabled" class="gesture">吸附到网格交点 · 按住 Alt 自由移动</span>
-      <span v-else class="gesture">拖动对象调整站位 · Shift 多选</span>
+      <span v-else class="gesture">拖动对象调整站位 · Shift 多选 · ? 快捷键</span>
       <span class="mobile-status">{{ localMode ? (localStored ? '本标签页暂存' : '无法暂存，请导出') : (synced ? '已连接' : '正在重连') }}</span>
     </template>
+    <span class="zoom-controls" role="group" aria-label="画布缩放">
+      <button type="button" class="zoom-btn" title="缩小 (-)" aria-label="缩小画布" @click="viewport.zoomOut()">−</button>
+      <button type="button" class="zoom-btn mono" title="点击重置缩放与平移 (0)" aria-label="重置视图" @click="viewport.resetViewport()">{{ viewport.zoomPercent.value }}%</button>
+      <button type="button" class="zoom-btn" title="放大 (+)" aria-label="放大画布" @click="viewport.zoomIn()">+</button>
+    </span>
   </div>
 </template>
 
 <style scoped>
-.canvas-status { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); margin: 7px 16px; }
+.canvas-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); margin: 7px 16px; }
+.zoom-controls { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.zoom-btn { border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 4px; padding: 1px 5px; font-size: 11px; line-height: 18px; cursor: pointer; }
+.zoom-btn:hover { background: var(--surface-soft); border-color: var(--border); color: var(--text); }
 .path-status { gap: 5px; }
 .point-count { position: relative; padding-inline: 4px; }
 .point-count:has(select) { text-decoration: underline dotted; text-underline-offset: 3px; }

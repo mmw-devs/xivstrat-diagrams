@@ -1,6 +1,10 @@
 import { ref } from "vue";
 import type { Scene } from "@xivstrat/diagram-core";
-import { setSceneTitle as writeSceneTitle, syncScene } from "@xivstrat/diagram-editor";
+import {
+  setSceneTitle as writeSceneTitle,
+  syncScene,
+  updateArena,
+} from "@xivstrat/diagram-editor";
 import { applyStructure, type StructureOp } from "../api";
 import type { SceneRoom } from "./useSceneRoom";
 import type { EditorSelection } from "./useEditorSelection";
@@ -50,6 +54,58 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     input.value = setSceneTitle(input.value);
   }
 
+  function setArenaBackground(raw: string): string {
+    const value = raw.trim().slice(0, 120);
+    const currentRoom = connection.value;
+    if (currentRoom) {
+      updateArena(
+        currentRoom.doc,
+        { backgroundAssetId: value.length > 0 ? value : null },
+        { origin: origin.value },
+      );
+      uiError.value = "";
+    }
+    return value;
+  }
+
+  function onArenaBackgroundChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    input.value = setArenaBackground(input.value);
+  }
+
+  function setArenaMetersPerUnit(raw: string): string | null {
+    const current = scene.value;
+    const currentRoom = connection.value;
+    if (!current || !currentRoom) return null;
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      updateArena(currentRoom.doc, { metersPerUnit: undefined }, { origin: origin.value });
+      // updateArena 跳过 undefined，用 delete 语义直接清理字段。
+      const root = currentRoom.doc.getMap<any>("scene");
+      const arenaMap = root.get("arena");
+      if (arenaMap && typeof arenaMap.delete === "function") {
+        currentRoom.doc.transact(() => arenaMap.delete("metersPerUnit"), origin.value);
+      }
+      uiError.value = "";
+      return "";
+    }
+    const value = Number(trimmed);
+    if (!Number.isFinite(value) || value <= 0) {
+      uiError.value = "比例尺需要是大于 0 的数字";
+      return current.arena.metersPerUnit === undefined ? "" : String(current.arena.metersPerUnit);
+    }
+    const rounded = Math.round(value * 1000) / 1000;
+    updateArena(currentRoom.doc, { metersPerUnit: rounded }, { origin: origin.value });
+    uiError.value = "";
+    return String(rounded);
+  }
+
+  function onArenaMetersPerUnitChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const next = setArenaMetersPerUnit(input.value);
+    if (next !== null) input.value = next;
+  }
+
   const deps: EditorActionDeps = {
     room,
     selection,
@@ -87,6 +143,10 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
     confirmDelete,
     setSceneTitle,
     onTitleChange,
+    setArenaBackground,
+    onArenaBackgroundChange,
+    setArenaMetersPerUnit,
+    onArenaMetersPerUnitChange,
     ...publicObjectActions,
     ...publicKeyframeActions,
     ...publicStepActions,
