@@ -123,3 +123,65 @@ test("拆分后的领域动作支持无 DOM Event 的类型化调用与校验", 
 
   unmount();
 });
+
+test("对象编组：创建、整组选择、重命名、孤立成员自动清理、解散与撤销重做", async (t) => {
+  mockBrowser(t);
+  const { editor, unmount } = await mountLocal();
+  const ids = editor.objects.value.slice(0, 3).map((o) => o.id);
+  assert.ok(ids.length >= 3);
+
+  // 至少选中 2 个对象才能编组
+  editor.selectObject(ids[0]!);
+  assert.equal(editor.groupSelectedObjects(), null);
+
+  // 编组前两个对象
+  editor.selectObjects([ids[0]!, ids[1]!]);
+  const groupName = editor.groupSelectedObjects();
+  assert.equal(groupName, "编组 1");
+  await nextTick();
+  assert.equal(editor.objects.value.find((o) => o.id === ids[0])?.group, "编组 1");
+  assert.equal(editor.objects.value.find((o) => o.id === ids[1])?.group, "编组 1");
+
+  // 整组选择并指定主选对象
+  editor.clearSelection();
+  editor.selectGroup("编组 1", { primaryId: ids[0] });
+  assert.deepEqual(editor.selectedObjectIds.value, [ids[1]!, ids[0]!]);
+  assert.equal(editor.selectedObjectId.value, ids[0]!);
+
+  // 重命名编组（拒绝空串和重名）
+  assert.equal(editor.renameGroup("编组 1", "   "), null);
+  assert.equal(editor.renameGroup("编组 1", "  前锋组  "), "前锋组");
+  await nextTick();
+  assert.equal(editor.objects.value.find((o) => o.id === ids[0])?.group, "前锋组");
+  assert.equal(editor.objects.value.find((o) => o.id === ids[1])?.group, "前锋组");
+
+  // 仅移出其中一个成员时，剩余 1 名孤立成员自动解除编组
+  editor.selectObject(ids[0]!);
+  assert.equal(editor.ungroupSelectedObjects(), true);
+  await nextTick();
+  assert.equal(editor.objects.value.find((o) => o.id === ids[0])?.group, undefined);
+  assert.equal(editor.objects.value.find((o) => o.id === ids[1])?.group, undefined);
+
+  // 一次撤销恢复整个“移出+孤立清理”批次
+  editor.doUndo();
+  await nextTick();
+  assert.equal(editor.objects.value.find((o) => o.id === ids[0])?.group, "前锋组");
+  assert.equal(editor.objects.value.find((o) => o.id === ids[1])?.group, "前锋组");
+
+  // 整组隐藏/显示
+  assert.equal(editor.toggleGroupVisibility("前锋组"), true);
+  await nextTick();
+  assert.equal(editor.frame.value?.poses[ids[0]!]?.visible, false);
+  assert.equal(editor.frame.value?.poses[ids[1]!]?.visible, false);
+  assert.equal(editor.toggleGroupVisibility("前锋组"), true);
+  await nextTick();
+  assert.equal(editor.frame.value?.poses[ids[0]!]?.visible, true);
+
+  // 按名称解散编组
+  assert.equal(editor.ungroupByName("前锋组"), true);
+  await nextTick();
+  assert.equal(editor.objects.value.find((o) => o.id === ids[0])?.group, undefined);
+  assert.equal(editor.objects.value.find((o) => o.id === ids[1])?.group, undefined);
+
+  unmount();
+});

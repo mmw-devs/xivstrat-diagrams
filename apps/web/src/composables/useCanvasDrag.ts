@@ -46,6 +46,7 @@ export function useCanvasDrag(
   let pointerDown = { x: 0, y: 0 };
   let moved = false;
   let additive = false;
+  let altNarrow = false;
   let hitId = "";
   let moveStart: { x: number; y: number } = { x: 0, y: 0 };
   let moveDelta = { x: 0, y: 0 };
@@ -227,19 +228,44 @@ export function useCanvasDrag(
     pointerDown = { x: event.clientX, y: event.clientY };
     moved = false;
     additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    altNarrow = event.altKey && !additive;
     hitId = findHitObjectId(event);
     moveDelta = { x: 0, y: 0 };
 
     if (hitId) {
-      if (additive) {
-        selection.selectObject(hitId, { additive: true });
+      const hitObj = selection.objects.value.find((object) => object.id === hitId);
+      const groupName = hitObj?.group;
+      const groupIds = groupName
+        ? selection.objects.value.filter((object) => object.group === groupName).map((object) => object.id)
+        : [];
+      if (altNarrow) {
+        selection.selectObject(hitId);
+      } else if (additive) {
+        if (groupIds.length > 1) {
+          const allSelected = groupIds.every((id) => selection.selectedObjectIds.value.includes(id));
+          if (allSelected) {
+            selection.selectObjects(
+              selection.selectedObjectIds.value.filter((id) => !groupIds.includes(id)),
+            );
+          } else {
+            const ordered = [...groupIds.filter((id) => id !== hitId), hitId];
+            selection.selectObjects(ordered, { additive: true });
+          }
+        } else {
+          selection.selectObject(hitId, { additive: true });
+        }
         if (!selection.selectedObjectIds.value.includes(hitId)) {
           mode = null;
           releaseCapture(stage, event.pointerId);
           return;
         }
       } else if (!selection.selectedObjectIds.value.includes(hitId)) {
-        selection.selectObject(hitId);
+        if (groupIds.length > 1) {
+          const ordered = [...groupIds.filter((id) => id !== hitId), hitId];
+          selection.selectObjects(ordered);
+        } else {
+          selection.selectObject(hitId);
+        }
       }
       const frame = playback.displayFrame.value;
       moveItems = selection.selectedObjectIds.value
@@ -318,9 +344,27 @@ export function useCanvasDrag(
       if (wasMoved) {
         commitMove();
       } else if (hitId) {
-        if (!additive && selection.selectedObjectIds.value.length > 1) {
-          // 在多选状态里单击某个对象：收窄为只选中它。
+        if (altNarrow) {
           selection.selectObject(hitId);
+        } else if (!additive && selection.selectedObjectIds.value.length > 1) {
+          const hitObj = selection.objects.value.find((object) => object.id === hitId);
+          const groupName = hitObj?.group;
+          const groupIds = groupName
+            ? selection.objects.value.filter((object) => object.group === groupName).map((object) => object.id)
+            : [];
+          const onlyThisGroupSelected =
+            groupIds.length > 1 &&
+            selection.selectedObjectIds.value.length === groupIds.length &&
+            groupIds.every((id) => selection.selectedObjectIds.value.includes(id));
+          if (onlyThisGroupSelected) {
+            selection.selectObjects([...groupIds.filter((id) => id !== hitId), hitId]);
+          } else if (groupIds.length > 1) {
+            // 如果之前是多选跨组对象，单击某个已编组对象时收窄为该编组。
+            selection.selectObjects([...groupIds.filter((id) => id !== hitId), hitId]);
+          } else {
+            // 在多选状态里单击某个未编组对象：收窄为只选中它。
+            selection.selectObject(hitId);
+          }
         }
         onObjectClick?.(hitId);
       }
@@ -337,6 +381,16 @@ export function useCanvasDrag(
     }
   }
 
+  function onCanvasDblClick(event: MouseEvent): void {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const group = target.closest("[data-id]");
+    const id = group?.getAttribute("data-id") ?? "";
+    if (!id || !selection.objects.value.some((object) => object.id === id)) return;
+    selection.selectObject(id);
+    onObjectClick?.(id);
+  }
+
   return {
     dragging,
     grid,
@@ -351,6 +405,7 @@ export function useCanvasDrag(
     onCanvasPointerMove,
     onCanvasPointerUp,
     onCanvasPointerLeave,
+    onCanvasDblClick,
   };
 }
 

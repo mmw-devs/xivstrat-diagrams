@@ -713,6 +713,204 @@ export function useObjectActions(
     return applyBatchPoseOverrides(overrides);
   }
 
+  function getGroupMemberIds(groupName: string): string[] {
+    return (scene.value?.objects ?? [])
+      .filter((object) => object.group === groupName)
+      .map((object) => object.id);
+  }
+
+  function nextGroupName(): string {
+    const used = new Set(
+      (scene.value?.objects ?? [])
+        .map((object) => object.group)
+        .filter((name): name is string => !!name),
+    );
+    let idx = 1;
+    while (used.has(`编组 ${idx}`)) idx += 1;
+    return `编组 ${idx}`.slice(0, 24);
+  }
+
+  /** 按最终的成员归属计算，清理只剩 1 个成员的孤立编组。 */
+  function collectOrphanCleanupIds(
+    assignments: Map<string, string | undefined>,
+    affectedGroups: Set<string>,
+  ): string[] {
+    const cleanupIds: string[] = [];
+    for (const groupName of affectedGroups) {
+      const remaining: string[] = [];
+      for (const object of scene.value?.objects ?? []) {
+        const nextGroup = assignments.has(object.id) ? assignments.get(object.id) : object.group;
+        if (nextGroup === groupName) remaining.push(object.id);
+      }
+      if (remaining.length === 1) cleanupIds.push(remaining[0]!);
+    }
+    return cleanupIds;
+  }
+
+  function groupSelectedObjects(customName?: string): string | null {
+    const connection = room.room.value;
+    const current = scene.value;
+    if (!connection || !current || structureBusy.value) return null;
+    if (selectedObjectIds.value.length < 2) return null;
+    const rawName = (customName ?? "").trim();
+    const name = (rawName || nextGroupName()).slice(0, 24);
+    const assignments = new Map<string, string | undefined>();
+    const affectedOldGroups = new Set<string>();
+    for (const object of selectedObjects.value) {
+      if (object.group && object.group !== name) affectedOldGroups.add(object.group);
+      assignments.set(object.id, name);
+    }
+    for (const orphanId of collectOrphanCleanupIds(assignments, affectedOldGroups)) {
+      assignments.set(orphanId, undefined);
+    }
+    const doc = connection.doc;
+    room.stopCapturing();
+    doc.transact(
+      () => {
+        for (const [id, group] of assignments.entries()) {
+          updateObject(doc, id, { group }, { origin: origin.value });
+        }
+      },
+      origin.value,
+    );
+    room.stopCapturing();
+    uiError.value = "";
+    return name;
+  }
+
+  function ungroupSelectedObjects(): boolean {
+    const connection = room.room.value;
+    if (!connection || structureBusy.value) return false;
+    const assignments = new Map<string, string | undefined>();
+    const affectedGroups = new Set<string>();
+    for (const object of selectedObjects.value) {
+      if (!object.group) continue;
+      affectedGroups.add(object.group);
+      assignments.set(object.id, undefined);
+    }
+    if (assignments.size === 0) return false;
+    for (const orphanId of collectOrphanCleanupIds(assignments, affectedGroups)) {
+      assignments.set(orphanId, undefined);
+    }
+    const doc = connection.doc;
+    room.stopCapturing();
+    doc.transact(
+      () => {
+        for (const [id, group] of assignments.entries()) {
+          updateObject(doc, id, { group }, { origin: origin.value });
+        }
+      },
+      origin.value,
+    );
+    room.stopCapturing();
+    uiError.value = "";
+    return true;
+  }
+
+  function ungroupByName(groupName: string): boolean {
+    const connection = room.room.value;
+    if (!connection || structureBusy.value || !groupName) return false;
+    const memberIds = getGroupMemberIds(groupName);
+    if (memberIds.length === 0) return false;
+    const doc = connection.doc;
+    room.stopCapturing();
+    doc.transact(
+      () => {
+        for (const id of memberIds) {
+          updateObject(doc, id, { group: undefined }, { origin: origin.value });
+        }
+      },
+      origin.value,
+    );
+    room.stopCapturing();
+    uiError.value = "";
+    return true;
+  }
+
+  function renameGroup(oldName: string, rawNewName: string): string | null {
+    const connection = room.room.value;
+    const current = scene.value;
+    if (!connection || !current || structureBusy.value || !oldName) return null;
+    const nextName = rawNewName.trim().slice(0, 24);
+    if (!nextName) {
+      uiError.value = "编组名称不能为空";
+      return null;
+    }
+    if (nextName === oldName) return oldName;
+    const hasConflict = current.objects.some((object) => object.group === nextName);
+    if (hasConflict) {
+      uiError.value = `已存在同名编组「${nextName}」`;
+      return null;
+    }
+    const memberIds = getGroupMemberIds(oldName);
+    if (memberIds.length === 0) return null;
+    const doc = connection.doc;
+    room.stopCapturing();
+    doc.transact(
+      () => {
+        for (const id of memberIds) {
+          updateObject(doc, id, { group: nextName }, { origin: origin.value });
+        }
+      },
+      origin.value,
+    );
+    room.stopCapturing();
+    uiError.value = "";
+    return nextName;
+  }
+
+  function selectGroup(
+    groupName: string,
+    options: { additive?: boolean; primaryId?: string } = {},
+  ): void {
+    const memberIds = getGroupMemberIds(groupName);
+    if (memberIds.length === 0) return;
+    const ordered =
+      options.primaryId && memberIds.includes(options.primaryId)
+        ? [...memberIds.filter((id) => id !== options.primaryId), options.primaryId]
+        : memberIds;
+    selectObjects(ordered, { additive: options.additive });
+  }
+
+  function toggleGroupVisibility(groupName: string): boolean {
+    const liveFrame = playback.displayFrame.value;
+    const memberIds = getGroupMemberIds(groupName);
+    if (!liveFrame || memberIds.length === 0) return false;
+    const anyVisible = memberIds.some((id) => liveFrame.poses[id]?.visible ?? true);
+    const nextVisible = !anyVisible;
+    const overrides: Record<string, Partial<SceneState>> = {};
+    for (const id of memberIds) overrides[id] = { visible: nextVisible };
+    return applyBatchPoseOverrides(overrides);
+  }
+
+  function setSelectedObjectGroup(raw: string): string {
+    const connection = room.room.value;
+    const object = selectedObject.value;
+    if (!connection || !object) return "";
+    const nextName = raw.trim().slice(0, 24);
+    const nextGroup = nextName.length > 0 ? nextName : undefined;
+    if (nextGroup === object.group) return nextName;
+    const assignments = new Map<string, string | undefined>([[object.id, nextGroup]]);
+    const affectedOldGroups = new Set<string>();
+    if (object.group) affectedOldGroups.add(object.group);
+    for (const orphanId of collectOrphanCleanupIds(assignments, affectedOldGroups)) {
+      assignments.set(orphanId, undefined);
+    }
+    const doc = connection.doc;
+    room.stopCapturing();
+    doc.transact(
+      () => {
+        for (const [id, group] of assignments.entries()) {
+          updateObject(doc, id, { group }, { origin: origin.value });
+        }
+      },
+      origin.value,
+    );
+    room.stopCapturing();
+    uiError.value = "";
+    return nextName;
+  }
+
   function nudgeSelectedObjects(deltaX: number, deltaY: number): void {
     const current = scene.value;
     if (playback.playing.value) playback.pause();
@@ -781,6 +979,13 @@ export function useObjectActions(
     hasPoseClipboard,
     copySelectedPoses,
     pastePoses,
+    groupSelectedObjects,
+    ungroupSelectedObjects,
+    ungroupByName,
+    renameGroup,
+    selectGroup,
+    toggleGroupVisibility,
+    setSelectedObjectGroup,
     nudgeSelectedObjects,
   };
 }

@@ -218,6 +218,12 @@ export function useEditor(id: string) {
         actions.toggleSelectedVisibility();
         return;
       }
+      if (key === "g") {
+        event.preventDefault();
+        if (event.shiftKey) actions.ungroupSelectedObjects();
+        else if (selection.selectedObjectIds.value.length >= 2) actions.groupSelectedObjects();
+        return;
+      }
       if (event.code === "BracketRight" || event.key === "]" || event.key === "}") {
         event.preventDefault();
         actions.adjustSelectedLayer(event.shiftKey ? "front" : "forward");

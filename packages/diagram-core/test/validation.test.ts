@@ -303,6 +303,24 @@ test("延迟起止的过渡可以通过校验", () => {
   assert.equal(scene.keyframes[2]?.transitions?.a?.mode, "linear");
 });
 
+test("对象可选 group 编组字段支持合法值并拒绝空串与超长名称", () => {
+  const valid = parseScene(
+    mutated((s) => {
+      s.objects[0].group = "北组";
+      s.objects[1].group = "123456789012345678901234";
+    }),
+  );
+  assert.equal(valid.objects[0]?.group, "北组");
+  assert.equal(valid.objects[1]?.group?.length, 24);
+
+  assert.ok(
+    failingCodes(mutated((s) => (s.objects[0].group = ""))).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(mutated((s) => (s.objects[0].group = "a".repeat(25)))).includes("schema"),
+  );
+});
+
 test("语义规则目录与校验实现使用的规则代码一致", () => {
   const source = readFileSync(new URL("../src/validation.ts", import.meta.url), "utf8");
   const used = new Set(

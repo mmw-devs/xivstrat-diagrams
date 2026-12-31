@@ -284,6 +284,21 @@ test("智能 Space、Shift+Space 与同类软件标准时间轴/编辑快捷键�
   assert.equal(editor.snapEnabled.value, true);
   assert.equal(editor.grid.value, true);
 
+  // Ctrl+G 编组 / Ctrl+Shift+G 取消编组（不影响单独 G 切换网格）
+  const groupIds = editor.objects.value.slice(0, 2).map((o) => o.id);
+  editor.selectObjects(groupIds);
+  browser.dispatchEvent(keyEvent("keydown", { key: "g", ctrlKey: true }));
+  await nextTick();
+  assert.ok(editor.objects.value.find((o) => o.id === groupIds[0])?.group);
+  assert.equal(
+    editor.objects.value.find((o) => o.id === groupIds[0])?.group,
+    editor.objects.value.find((o) => o.id === groupIds[1])?.group,
+  );
+  browser.dispatchEvent(keyEvent("keydown", { key: "G", ctrlKey: true, shiftKey: true }));
+  await nextTick();
+  assert.equal(editor.objects.value.find((o) => o.id === groupIds[0])?.group, undefined);
+  assert.equal(editor.grid.value, true);
+
   // Ctrl+A 全选、Ctrl+C 复制站位、切帧 Ctrl+V 跨帧粘贴
   browser.dispatchEvent(keyEvent("keydown", { key: "a", ctrlKey: true }));
   assert.ok(editor.selectedObjectIds.value.length >= 2);

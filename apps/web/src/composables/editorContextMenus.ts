@@ -331,6 +331,49 @@ export function buildObjectContextMenu(
     });
   }
 
+  const canGroup = isMulti && !structureBusy.value;
+  const anyGrouped = editor.selectedObjects.value.some((item) => !!item.group);
+  const targetGroupCount = target.group
+    ? objects.value.filter((item) => item.group === target.group).length
+    : 0;
+  if (canGroup || (anyGrouped && !structureBusy.value) || (!isMulti && target.group && targetGroupCount > 1)) {
+    entries.push({ type: "separator" });
+    if (isMulti) {
+      entries.push({
+        type: "item",
+        id: "group-selected",
+        label: `编组（${count}）`,
+        shortcut: "Mod+G",
+        disabled: structureBusy.value,
+        action: () => {
+          editor.groupSelectedObjects();
+        },
+      });
+    }
+    if (!isMulti && target.group && targetGroupCount > 1) {
+      entries.push({
+        type: "item",
+        id: "select-group",
+        label: `选中整个编组「${target.group}」`,
+        action: () => {
+          editor.selectGroup(target.group!, { primaryId: targetId });
+        },
+      });
+    }
+    if (anyGrouped) {
+      entries.push({
+        type: "item",
+        id: "ungroup-selected",
+        label: !isMulti && target.group ? "从编组移出" : "取消编组",
+        shortcut: "Mod+Shift+G",
+        disabled: structureBusy.value,
+        action: () => {
+          editor.ungroupSelectedObjects();
+        },
+      });
+    }
+  }
+
   const canResetPrev = !!scene.value && isOnKeyframe && !isFirstKeyframe.value && !structureBusy.value;
   entries.push(
     {
@@ -622,4 +665,51 @@ export function buildPathContextMenu(
   );
 
   return entries;
+}
+
+/** 左侧对象列表编组标题右键菜单。 */
+export function buildGroupContextMenu(
+  editor: EditorContext,
+  groupName: string,
+  onRename: () => void,
+): ContextMenuEntry[] {
+  const members = editor.objects.value.filter((item) => item.group === groupName);
+  const liveFrame = editor.playback.displayFrame.value;
+  const anyVisible = members.some((item) => liveFrame?.poses[item.id]?.visible ?? true);
+  return [
+    { type: "header", label: `编组「${groupName}」（${members.length} 项）` },
+    {
+      type: "item",
+      id: "select-group",
+      label: "选中整组",
+      action: () => editor.selectGroup(groupName),
+    },
+    {
+      type: "item",
+      id: "rename-group",
+      label: "重命名编组",
+      disabled: editor.structureBusy.value,
+      action: onRename,
+    },
+    {
+      type: "item",
+      id: "toggle-group-visible",
+      label: anyVisible ? "整组隐藏" : "整组显示",
+      disabled: editor.structureBusy.value,
+      action: () => {
+        editor.toggleGroupVisibility(groupName);
+      },
+    },
+    { type: "separator" },
+    {
+      type: "item",
+      id: "ungroup-all",
+      label: "解散编组",
+      danger: true,
+      disabled: editor.structureBusy.value,
+      action: () => {
+        editor.ungroupByName(groupName);
+      },
+    },
+  ];
 }

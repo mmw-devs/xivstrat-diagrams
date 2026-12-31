@@ -27,6 +27,7 @@ export interface PopoverPosition {
   left: number;
   top: number;
   placement: "right" | "left";
+  maxHeight: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -37,6 +38,7 @@ function clamp(value: number, min: number, max: number): number {
 /**
  * 计算对象旁属性浮窗的安全位置（纯函数，不依赖 DOM）。
  * 默认放在对象右侧；若右侧空间不足且左侧空间更充裕，则自动翻转至左侧，并裁剪在工作区安全边界内。
+ * 返回的 maxHeight 为当前上下安全区内可容纳的最大高度，避免与顶部工具栏或底部时间轴重叠。
  */
 export function computePopoverPosition(
   anchor: PopoverAnchor,
@@ -60,6 +62,9 @@ export function computePopoverPosition(
     rawLeft = anchor.x - gap - popoverSize.width;
   }
 
+  const availableHeight = Math.max(120, bounds.bottom - bottomSafe - (bounds.top + topSafe));
+  const effectiveHeight = Math.min(popoverSize.height, availableHeight);
+
   const left = Math.round(
     clamp(rawLeft, bounds.left + margin, bounds.right - popoverSize.width - margin),
   );
@@ -67,9 +72,10 @@ export function computePopoverPosition(
     clamp(
       anchor.y + offsetY,
       bounds.top + topSafe,
-      bounds.bottom - popoverSize.height - bottomSafe,
+      bounds.bottom - effectiveHeight - bottomSafe,
     ),
   );
+  const maxHeight = Math.max(120, Math.round(bounds.bottom - bottomSafe - top));
 
-  return { left, top, placement };
+  return { left, top, placement, maxHeight };
 }

@@ -60,6 +60,7 @@ const objectBase = {
   label: z.string().min(1).max(16).optional(),
   tone: z.enum(TONES).optional(),
   layer: z.number().int().min(-999).max(999).optional(),
+  group: z.string().min(1).max(24).optional(),
 };
 
 const actorSchema = z.strictObject({

@@ -48,6 +48,8 @@ const {
   onTransitionChange,
   onTransitionCurveChange,
   onTransitionEasingChange,
+  selectGroup,
+  setSelectedObjectGroup,
 } = editor;
 
 const livePose = computed(
@@ -96,6 +98,24 @@ function changeTransition(event: Event) {
       </div>
       <button class="btn flat icon" title="复制所选对象" aria-label="复制所选对象" :disabled="structureBusy" @click="duplicateSelectedObjects"><UiIcon name="copy" :size="16" /></button>
       <button class="btn flat icon" title="删除对象" aria-label="删除对象" :disabled="structureBusy || objects.length <= 1" @click="removeSelectedObject"><UiIcon name="trash" :size="16" /></button>
+    </div>
+    <div v-if="selectedObject.group" class="group-strip">
+      <span class="group-strip-name grow">编组：{{ selectedObject.group }}</span>
+      <button
+        type="button"
+        class="btn flat small"
+        @click="selectGroup(selectedObject.group!, { primaryId: selectedObject.id })"
+      >
+        选中整组
+      </button>
+      <button
+        type="button"
+        class="btn flat small"
+        title="将此对象从编组移出"
+        @click="setSelectedObjectGroup('')"
+      >
+        移出
+      </button>
     </div>
     <button class="btn route-action" :disabled="!isOnKeyframe || !!path.unavailable"
       :title="isOnKeyframe ? (path.unavailable || '编辑主选对象的移动路径') : '请先停在关键帧上再编辑路径'"
@@ -347,6 +367,17 @@ function changeTransition(event: Event) {
 .object-head h3, .object-head span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .object-head .btn:last-child:hover { color: var(--danger); background: var(--danger-soft); }
 .object-head .muted, .panel-head .muted { font-size: 12px; }
+.group-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--paper-border);
+  background: var(--paper-bg-soft);
+  font-size: 12px;
+}
+.group-strip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .pose-badge-live { color: var(--accent-strong); font-weight: 500; }
 .field-label { display: block; color: var(--muted); margin-bottom: 5px; font-size: 12px; }
 .tone-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; }

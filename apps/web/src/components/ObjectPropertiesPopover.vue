@@ -24,6 +24,7 @@ const {
   canvasMode,
   viewport,
   contextMenu,
+  floatingPanels,
 } = editor;
 
 const popoverRef = ref<HTMLElement | null>(null);
@@ -98,10 +99,12 @@ function measurePopover(): void {
 }
 
 const layout = computed(() => {
-  // 订阅视口缩放、平移、窗口尺寸与播放状态，保证锚点始终准确。
+  // 订阅视口缩放、平移、浮窗位移/折叠、窗口尺寸与播放状态，保证锚点与避让边界始终准确。
   void viewport.zoom.value;
   void viewport.panX.value;
   void viewport.panY.value;
+  void floatingPanels.offsets.value;
+  void floatingPanels.collapsed.value;
   void resizeTick.value;
   const stage = props.stageElement;
   if (!visible.value || !stage) return null;
@@ -115,39 +118,63 @@ const layout = computed(() => {
     right: wsRect?.width ?? window.innerWidth,
     bottom: wsRect?.height ?? window.innerHeight,
   };
-  const objectsPanel = workspaceEl?.querySelector<HTMLElement>('[data-panel-id="objects"]');
-  if (objectsPanel && wsRect) {
-    const oRect = objectsPanel.getBoundingClientRect();
-    const isRightDocked =
-      oRect.width > 0 &&
-      Math.abs(oRect.right - (wsRect.right - 12)) < 24 &&
-      !objectsPanel.classList.contains("is-collapsed");
-    if (isRightDocked) {
-      bounds.right = Math.min(bounds.right, oRect.left - wsRect.left);
+  let topSafe = 64;
+  let bottomSafe = 18;
+  if (workspaceEl && wsRect) {
+    const toolbarPanel = workspaceEl.querySelector<HTMLElement>('[data-panel-id="toolbar"]');
+    if (toolbarPanel) {
+      const tRect = toolbarPanel.getBoundingClientRect();
+      if (tRect.height > 0 && tRect.bottom - wsRect.top < wsRect.height * 0.45) {
+        topSafe = Math.max(12, Math.round(tRect.bottom - wsRect.top + 10));
+      }
     }
-  }
-  const assetsPanel = workspaceEl?.querySelector<HTMLElement>('[data-panel-id="assets"]');
-  if (assetsPanel && wsRect) {
-    const aRect = assetsPanel.getBoundingClientRect();
-    const isLeftDocked =
-      aRect.width > 0 &&
-      Math.abs(aRect.left - (wsRect.left + 12)) < 24 &&
-      !assetsPanel.classList.contains("is-collapsed");
-    if (isLeftDocked) {
-      bounds.left = Math.max(bounds.left, aRect.right - wsRect.left);
+    let bottomObstacleTop = wsRect.bottom;
+    for (const selector of ['[data-panel-id="timeline"]', ".canvas-status"]) {
+      const obstacle = workspaceEl.querySelector<HTMLElement>(selector);
+      if (!obstacle) continue;
+      const oRect = obstacle.getBoundingClientRect();
+      if (oRect.height > 0 && oRect.top - wsRect.top > wsRect.height * 0.35) {
+        bottomObstacleTop = Math.min(bottomObstacleTop, oRect.top);
+      }
+    }
+    if (bottomObstacleTop < wsRect.bottom) {
+      bottomSafe = Math.max(16, Math.round(wsRect.bottom - bottomObstacleTop + 10));
+    }
+    const objectsPanel = workspaceEl.querySelector<HTMLElement>('[data-panel-id="objects"]');
+    if (objectsPanel) {
+      const oRect = objectsPanel.getBoundingClientRect();
+      const isRightDocked =
+        oRect.width > 0 &&
+        Math.abs(oRect.right - (wsRect.right - 12)) < 24 &&
+        !objectsPanel.classList.contains("is-collapsed");
+      if (isRightDocked) {
+        bounds.right = Math.min(bounds.right, oRect.left - wsRect.left);
+      }
+    }
+    const assetsPanel = workspaceEl.querySelector<HTMLElement>('[data-panel-id="assets"]');
+    if (assetsPanel) {
+      const aRect = assetsPanel.getBoundingClientRect();
+      const isLeftDocked =
+        aRect.width > 0 &&
+        Math.abs(aRect.left - (wsRect.left + 12)) < 24 &&
+        !assetsPanel.classList.contains("is-collapsed");
+      if (isLeftDocked) {
+        bounds.left = Math.max(bounds.left, aRect.right - wsRect.left);
+      }
     }
   }
   const base = computePopoverPosition(anchor, popoverSize.value, bounds, {
     gap: 30,
     margin: 10,
-    topSafe: 64,
-    bottomSafe: 18,
+    topSafe,
+    bottomSafe,
     offsetY: -56,
   });
   return {
     left: base.left + dragOffset.value.x,
     top: base.top + dragOffset.value.y,
     placement: base.placement,
+    maxHeight: Math.min(470, base.maxHeight),
   };
 });
 
@@ -188,7 +215,7 @@ function onHeadDblClick(): void {
 }
 
 function dismiss(): void {
-  inspectorDismissed.value = true;
+  editor.clearSelection();
 }
 
 function onResize(): void {
@@ -212,7 +239,7 @@ onBeforeUnmount(() => {
     class="object-popover glass-surface"
     :class="{ 'is-dragging-panel': isDragging }"
     :data-placement="layout.placement"
-    :style="{ left: layout.left + 'px', top: layout.top + 'px' }"
+    :style="{ left: layout.left + 'px', top: layout.top + 'px', maxHeight: layout.maxHeight + 'px' }"
     aria-label="对象属性"
     @pointerdown.stop
     @contextmenu.stop
@@ -232,7 +259,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="popover-close"
-        title="关闭属性卡（再次点击对象可重新打开）"
+        title="关闭属性卡并取消选中"
         aria-label="关闭对象属性卡"
         @click.stop="dismiss"
       >

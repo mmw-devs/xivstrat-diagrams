@@ -5,7 +5,7 @@ import { GRID_DIVISIONS, snapPoint } from "../gridSnap";
 import { ASSET_MIME } from "../assetDrag";
 import { clamp, round1 } from "../composables/utils";
 import type { TrailMode } from "../trails";
-import { buildCanvasBlankContextMenu, buildObjectContextMenu } from "../composables/editorContextMenus";
+import { buildCanvasBlankContextMenu, buildObjectContextMenu, buildPathContextMenu } from "../composables/editorContextMenus";
 import CanvasToolbar from "./CanvasToolbar.vue";
 import CanvasStatusBar from "./CanvasStatusBar.vue";
 import RemotePresenceLayer from "./RemotePresenceLayer.vue";
@@ -45,6 +45,7 @@ const {
   onCanvasPointerMove,
   onCanvasPointerUp,
   onCanvasPointerLeave,
+  onCanvasDblClick,
 } = editor;
 
 const stageAreaRef = ref<HTMLElement | null>(null);
@@ -70,15 +71,30 @@ function cycleTrailMode(): void {
   else trailMode.value = "selected";
 }
 
-function onCanvasContextMenu(event: MouseEvent): void {
-  if (routing.value) return;
+function openCanvasContextMenuFromEvent(
+  clientX: number,
+  clientY: number,
+  target: EventTarget | null,
+  altKey: boolean,
+): void {
+  const el = target instanceof Element ? target : null;
+  if (routing.value) {
+    const hit = el?.closest<HTMLElement>("[data-point]");
+    const idx = hit ? Number(hit.dataset.point) : -1;
+    if (idx >= 0) path.selected = idx;
+    contextMenu.openMenu(clientX, clientY, buildPathContextMenu(editor, idx));
+    return;
+  }
   if (playback.playing.value) playback.pause();
-  const target = event.target instanceof Element ? event.target : null;
-  const hitGroup = target?.closest("[data-id]");
+  const hitGroup = el?.closest("[data-id]");
   const hitId = hitGroup?.getAttribute("data-id") ?? "";
-  if (hitId && objects.value.some((item) => item.id === hitId)) {
-    if (!selectedObjectIds.value.includes(hitId)) selectObject(hitId);
-    contextMenu.openMenu(event.clientX, event.clientY, buildObjectContextMenu(editor, hitId));
+  const hitObj = hitId ? objects.value.find((item) => item.id === hitId) : undefined;
+  if (hitObj) {
+    if (!selectedObjectIds.value.includes(hitObj.id)) {
+      if (hitObj.group) editor.selectGroup(hitObj.group, { primaryId: hitObj.id });
+      else selectObject(hitObj.id);
+    }
+    contextMenu.openMenu(clientX, clientY, buildObjectContextMenu(editor, hitObj.id));
     return;
   }
   const current = scene.value;
@@ -86,14 +102,24 @@ function onCanvasContextMenu(event: MouseEvent): void {
   if (!current || !stage) return;
   const rect = stage.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
-  const x = clamp(((event.clientX - rect.left) / rect.width) * current.arena.width, 0, current.arena.width);
-  const y = clamp(((event.clientY - rect.top) / rect.height) * current.arena.height, 0, current.arena.height);
-  const [tx, ty] = shouldSnap(event) ? snapPoint([x, y], current.arena) : [x, y];
+  const x = clamp(((clientX - rect.left) / rect.width) * current.arena.width, 0, current.arena.width);
+  const y = clamp(((clientY - rect.top) / rect.height) * current.arena.height, 0, current.arena.height);
+  const [tx, ty] = shouldSnap({ altKey } as MouseEvent) ? snapPoint([x, y], current.arena) : [x, y];
   contextMenu.openMenu(
-    event.clientX,
-    event.clientY,
+    clientX,
+    clientY,
     buildCanvasBlankContextMenu(editor, [round1(tx), round1(ty)]),
   );
+}
+
+function onStageAreaContextMenu(event: MouseEvent): void {
+  // 右键拖动进行中或刚结束（macOS 会在 pointerdown 时就派发 contextmenu），交给 pointerup 判定。
+  if (rightPanSession) return;
+  if (suppressNextContextMenu) {
+    suppressNextContextMenu = false;
+    return;
+  }
+  openCanvasContextMenuFromEvent(event.clientX, event.clientY, event.target, event.altKey);
 }
 
 const selfClientId = computed(() => room.value?.doc.clientID ?? -1);
@@ -116,7 +142,22 @@ interface PanSession {
   lastX: number;
   lastY: number;
 }
+interface RightPanSession {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  clientX: number;
+  clientY: number;
+  target: EventTarget | null;
+  altKey: boolean;
+  moved: boolean;
+}
+const RIGHT_PAN_THRESHOLD_PX = 4;
 let panSession: PanSession | null = null;
+let rightPanSession: RightPanSession | null = null;
+let suppressNextContextMenu = false;
 
 function onStageWheel(event: WheelEvent): void {
   contextMenu.closeMenu();
@@ -135,6 +176,22 @@ function onPanPointerDownCapture(event: PointerEvent): void {
   if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
     document.activeElement.blur();
   }
+  if (event.button === 2 && event.isPrimary) {
+    suppressNextContextMenu = false;
+    rightPanSession = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastX: event.clientX,
+      lastY: event.clientY,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      target: event.target,
+      altKey: event.altKey,
+      moved: false,
+    };
+    return;
+  }
   const isMiddle = event.button === 1;
   const isSpacePan = event.button === 0 && viewport.spaceHeld.value;
   if (!isMiddle && !isSpacePan) return;
@@ -149,7 +206,41 @@ function onPanPointerDownCapture(event: PointerEvent): void {
   event.stopPropagation();
 }
 
+function onStageAreaPointerDown(event: PointerEvent): void {
+  if (event.button !== 0 || !event.isPrimary) return;
+  if (viewport.panning.value || viewport.spaceHeld.value) return;
+  if (event.shiftKey || event.metaKey || event.ctrlKey) return;
+  if (routing.value) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest(".editor-stage, .transform-overlay, .path-overlay, .object-popover, [data-panel-id]")) {
+    return;
+  }
+  if (playback.playing.value) playback.pause();
+  if (selectedObjectIds.value.length > 0) editor.clearSelection();
+}
+
 function onPanPointerMove(event: PointerEvent): void {
+  if (rightPanSession && rightPanSession.pointerId === event.pointerId) {
+    if (!rightPanSession.moved) {
+      if (Math.hypot(event.clientX - rightPanSession.startX, event.clientY - rightPanSession.startY) < RIGHT_PAN_THRESHOLD_PX) {
+        return;
+      }
+      rightPanSession.moved = true;
+      suppressNextContextMenu = true;
+      contextMenu.closeMenu();
+      viewport.panning.value = true;
+      const area = stageAreaRef.value;
+      if (area && !area.hasPointerCapture(event.pointerId)) {
+        area.setPointerCapture(event.pointerId);
+      }
+    }
+    const dx = event.clientX - rightPanSession.lastX;
+    const dy = event.clientY - rightPanSession.lastY;
+    rightPanSession.lastX = event.clientX;
+    rightPanSession.lastY = event.clientY;
+    viewport.panBy(dx, dy);
+    return;
+  }
   if (!panSession || panSession.pointerId !== event.pointerId) return;
   const dx = event.clientX - panSession.lastX;
   const dy = event.clientY - panSession.lastY;
@@ -159,6 +250,20 @@ function onPanPointerMove(event: PointerEvent): void {
 }
 
 function onPanPointerUp(event: PointerEvent): void {
+  if (rightPanSession && rightPanSession.pointerId === event.pointerId) {
+    const session = rightPanSession;
+    rightPanSession = null;
+    const area = stageAreaRef.value;
+    if (area?.hasPointerCapture(event.pointerId)) area.releasePointerCapture(event.pointerId);
+    if (session.moved) {
+      viewport.panning.value = false;
+      suppressNextContextMenu = true;
+    } else if (event.type === "pointerup") {
+      suppressNextContextMenu = true;
+      openCanvasContextMenuFromEvent(session.clientX, session.clientY, session.target, session.altKey);
+    }
+    return;
+  }
   if (!panSession || panSession.pointerId !== event.pointerId) return;
   const area = stageAreaRef.value;
   if (area?.hasPointerCapture(event.pointerId)) area.releasePointerCapture(event.pointerId);
@@ -215,10 +320,12 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
       :class="{ routing, 'space-pan': viewport.spaceHeld.value, panning: viewport.panning.value }"
       @wheel="onStageWheel"
       @pointerdown.capture="onPanPointerDownCapture"
+      @pointerdown="onStageAreaPointerDown"
       @pointermove="onPanPointerMove"
       @pointerup="onPanPointerUp"
       @pointercancel="onPanPointerUp"
       @lostpointercapture="onPanPointerUp"
+      @contextmenu.prevent="onStageAreaContextMenu"
     >
       <div ref="safeBoxRef" class="stage-safe-box">
         <div class="stage-host" :style="stageHostStyle">
@@ -235,7 +342,7 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
             @pointercancel="onCanvasPointerUp"
             @lostpointercapture="onCanvasPointerUp"
             @pointerleave="onCanvasPointerLeave"
-            @contextmenu.prevent="onCanvasContextMenu"
+            @dblclick="onCanvasDblClick"
           >
             <SceneStage
               v-if="scene && playback.displayFrame.value"

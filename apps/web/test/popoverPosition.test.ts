@@ -38,4 +38,22 @@ test("computePopoverPosition 默认放右侧，右侧不足时翻转到左侧，
     bottomSafe: 16,
   });
   assert.equal(bottomClamped.top, 800 - 360 - 16);
+  assert.equal(bottomClamped.maxHeight, 360);
+
+  // 底部存在较高时间轴障碍时，返回收缩后的 maxHeight 并严格避让 bottomSafe
+  const timelineAvoided = computePopoverPosition({ x: 300, y: 400 }, { width: 268, height: 470 }, bounds, {
+    topSafe: 72,
+    bottomSafe: 250,
+  });
+  assert.ok(timelineAvoided.top >= 72);
+  assert.ok(timelineAvoided.top + timelineAvoided.maxHeight <= 800 - 250);
+
+  // 空间比属性卡更矮时，maxHeight 同步收缩到安全区高度
+  const tightBounds = computePopoverPosition({ x: 300, y: 400 }, { width: 268, height: 470 }, bounds, {
+    topSafe: 72,
+    bottomSafe: 420,
+  });
+  assert.equal(tightBounds.top, 72);
+  assert.equal(tightBounds.maxHeight, 800 - 420 - 72);
+  assert.ok(tightBounds.top + tightBounds.maxHeight <= 800 - 420);
 });

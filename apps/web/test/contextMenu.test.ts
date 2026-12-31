@@ -5,6 +5,7 @@ import { useEditor, type EditorContext } from "../src/composables/useEditor.ts";
 import { useContextMenu, type ContextMenuEntry } from "../src/composables/useContextMenu.ts";
 import {
   buildCanvasBlankContextMenu,
+  buildGroupContextMenu,
   buildObjectContextMenu,
   buildPathContextMenu,
   buildTimelineNodeContextMenu,
@@ -93,12 +94,34 @@ test("五大右键菜单构造器：单选/多选对象、画布空白、时间�
   await findItem(singleMenu, "copy-pose")?.action?.();
   assert.equal(editor.hasPoseClipboard.value, true);
 
-  // 2) 多选对象菜单含对齐与分布
+  // 2) 多选对象菜单含对齐与分布及编组
   const ids = editor.objects.value.slice(0, 3).map((o) => o.id);
   editor.selectObjects(ids);
   const multiMenu = buildObjectContextMenu(editor, ids[0]!);
   assert.ok(findItem(multiMenu, "align"));
   assert.equal(findItem(multiMenu, "dist-h")?.disabled, false);
+  assert.ok(findItem(multiMenu, "group-selected"));
+  findItem(multiMenu, "group-selected")?.action?.();
+  await nextTick();
+  const groupName = editor.objects.value.find((o) => o.id === ids[0])?.group;
+  assert.ok(groupName);
+
+  // 2.5) 编组标题右键菜单与单成员“选中整个编组 / 从编组移出”
+  let renamed = false;
+  const groupMenu = buildGroupContextMenu(editor, groupName!, () => {
+    renamed = true;
+  });
+  assert.ok(findItem(groupMenu, "select-group"));
+  assert.ok(findItem(groupMenu, "toggle-group-visible"));
+  findItem(groupMenu, "rename-group")?.action?.();
+  assert.equal(renamed, true);
+  editor.selectObject(ids[0]!);
+  const memberMenu = buildObjectContextMenu(editor, ids[0]!);
+  assert.ok(findItem(memberMenu, "select-group"));
+  assert.ok(findItem(memberMenu, "ungroup-selected"));
+  findItem(groupMenu, "ungroup-all")?.action?.();
+  await nextTick();
+  assert.equal(editor.objects.value.find((o) => o.id === ids[0])?.group, undefined);
 
   // 3) 画布空白菜单添加对象到指定坐标
   const objCountBefore = editor.objects.value.length;
