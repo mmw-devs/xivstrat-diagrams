@@ -112,8 +112,9 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 6px 0; }
   background: radial-gradient(circle, #ffe0a8bb 1.2px, transparent 1.8px) center / var(--cell) var(--cell) repeat,
     url("./arena.svg") center / 100% 100% no-repeat;
 }
+.stage-wrap.scene-stage > svg { background: transparent; }
 .stage-wrap > svg > rect:first-child { fill: transparent; }
-.stage-wrap > svg > g > image { filter: drop-shadow(0 2px 2px #150a0ab3); }
+.stage-wrap > svg g image { filter: drop-shadow(0 2px 2px #150a0ab3); }
 .stage-wrap > svg text:not([paint-order]) { font-weight: 700; }
 .stage-wrap > svg text[paint-order] { fill: #fff9eb; stroke: #281f1a; font-size: 14px; stroke-width: 4px; }
 .stage-wrap > svg g > [stroke="#b91c1c"] { fill: #ff5228; fill-opacity: .33; stroke: #ff9560; stroke-width: 2; }

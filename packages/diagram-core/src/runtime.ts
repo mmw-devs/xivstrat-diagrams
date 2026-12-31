@@ -38,8 +38,11 @@ export {
 } from "./sample.ts";
 export {
   TONE_STYLES,
+  effectiveLayer,
   renderFrameSvg,
+  renderObjectLocalSvg,
   renderSceneSvg,
+  type ObjectLocalSvg,
   type RenderOptions,
   type RenderResult,
 } from "./svg.ts";

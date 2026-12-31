@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { findActiveStepIndex } from "@xivstrat/diagram-core";
 import { useEditorContext } from "../composables/editorContext";
 import { GRID_DIVISIONS, snapPoint } from "../gridSnap";
 import { ASSET_MIME } from "../assetDrag";
 import { clamp } from "../composables/utils";
+import type { TrailMode } from "../trails";
 import CanvasToolbar from "./CanvasToolbar.vue";
 import CanvasStatusBar from "./CanvasStatusBar.vue";
 import RemotePresenceLayer from "./RemotePresenceLayer.vue";
+import SceneStage from "./SceneStage.vue";
 import TimelinePanel from "./TimelinePanel.vue";
 import PlayerPanel from "./PlayerPanel.vue";
 import PathOverlay from "./PathOverlay.vue";
@@ -18,14 +20,15 @@ const emit = defineEmits<{ focusMode: []; steps: []; keyframes: [] }>();
 const editor = useEditorContext();
 const {
   scene,
+  frame,
   previewing: showPlayer,
   steps,
   sortedKeyframes,
   selectKeyframe,
   selectedKeyframeId,
   selectedKeyframe,
-  canvasSvg,
   selectedObjectIds,
+  selectedObjectId,
   path,
   members,
   room,
@@ -44,7 +47,15 @@ const {
 const stageRef = ref<HTMLElement | null>(null);
 const assetDragOver = ref(false);
 const grid = ref(true);
+// 策略 A：编辑器默认只显示选中对象的运动尾迹，避免遮挡视线。
+const trailMode = ref<TrailMode>("selected");
 const routing = computed(() => !showPlayer.value && path.editing && !!path.segment);
+
+function cycleTrailMode(): void {
+  if (trailMode.value === "selected") trailMode.value = "all";
+  else if (trailMode.value === "all") trailMode.value = "off";
+  else trailMode.value = "selected";
+}
 
 function toggleSnap() {
   snapEnabled.value = !snapEnabled.value;
@@ -126,28 +137,6 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
   const [targetX, targetY] = shouldSnap(event) ? snapPoint([x, y], current.arena) : [x, y];
   await addObjectAt(kind, targetX, targetY);
 }
-
-/** v-html 渲染的 SVG 不在 Vue 模板里，选中态通过给 <g data-id> 加类名同步。 */
-function syncSelectionClasses(): void {
-  const svg = stageRef.value?.querySelector("svg");
-  if (!svg) return;
-  const ids = selectedObjectIds.value;
-  const primary = ids[ids.length - 1] ?? "";
-  svg.querySelectorAll<SVGGElement>("g[data-id]").forEach((group) => {
-    const id = group.getAttribute("data-id") ?? "";
-    group.classList.toggle("is-selected", ids.includes(id));
-    group.classList.toggle("is-primary", id === primary && ids.length > 1);
-  });
-}
-
-watch(
-  [canvasSvg, selectedObjectIds, showPlayer],
-  async () => {
-    await nextTick();
-    syncSelectionClasses();
-  },
-  { immediate: true, flush: "post" },
-);
 </script>
 
 <template>
@@ -157,9 +146,11 @@ watch(
       :grid="grid"
       :step-index="stepIndex"
       :routing="routing"
+      :trail-mode="trailMode"
       @focus-mode="emit('focusMode')"
       @toggle-grid="toggleGrid"
       @toggle-snap="toggleSnap"
+      @cycle-trail="cycleTrailMode"
       @steps="emit('steps')"
       @jump="jump"
     />
@@ -169,9 +160,8 @@ watch(
         <div class="stage-host" :style="{ '--arena-ratio': arenaRatio, '--grid-divisions': GRID_DIVISIONS }">
           <div
             ref="stageRef"
-            class="stage-wrap editor-stage"
-            :class="{ dragging, 'snap-grid': snapEnabled, routing: path.editing, 'no-drag': !canDrag, 'asset-over': assetDragOver }"
-            v-html="canvasSvg"
+            class="editor-stage"
+            :class="{ dragging, routing: path.editing, 'no-drag': !canDrag, 'asset-over': assetDragOver }"
             @dragover.prevent="onAssetDragOver"
             @dragleave="assetDragOver = false"
             @drop.prevent="onAssetDrop"
@@ -181,7 +171,20 @@ watch(
             @pointercancel="onCanvasPointerUp"
             @lostpointercapture="onCanvasPointerUp"
             @pointerleave="onCanvasPointerLeave"
-          ></div>
+          >
+            <SceneStage
+              v-if="scene && frame"
+              :scene="scene"
+              :frame="frame"
+              :time-ms="selectedKeyframe?.atMs ?? 0"
+              :show-grid="grid"
+              :show-snap-grid="snapEnabled"
+              :grid-divisions="GRID_DIVISIONS"
+              :trail-mode="path.editing ? 'off' : trailMode"
+              :selected-ids="selectedObjectIds"
+              :primary-selected-id="selectedObjectId"
+            />
+          </div>
           <RemotePresenceLayer
             :stage-element="stageRef"
             :show-player="showPlayer"
@@ -210,7 +213,7 @@ watch(
 .canvas-column { container-type: inline-size; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .stage-area { flex: 1 1 0; min-height: 0; container-type: size; display: flex; align-items: center; justify-content: center; overflow: hidden; margin: 20px 20px 0; }
 .stage-host { position: relative; width: min(100cqw, calc(100cqh * var(--arena-ratio))); aspect-ratio: var(--arena-ratio); max-width: 100%; max-height: 100%; flex: 0 0 auto; }
-.editor-stage { position: relative; cursor: crosshair; touch-action: none; user-select: none; }
+.editor-stage { position: relative; width: 100%; height: 100%; cursor: crosshair; touch-action: none; user-select: none; }
 .editor-stage :deep(g[data-id]) { cursor: grab; }
 .editor-stage :deep(g.is-selected) { filter: drop-shadow(0 0 1.3px white) drop-shadow(0 0 5px #81aaff); }
 .editor-stage :deep(g.is-primary) { filter: drop-shadow(0 0 3px #1d4ed8) drop-shadow(0 0 7px rgba(29, 78, 216, 0.85)); }

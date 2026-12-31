@@ -9,7 +9,7 @@ const props = defineProps<{
   sameFrameEditors: MemberInfo[];
 }>();
 
-const { scene, canvasSvg, selectedKeyframeId } = useEditorContext();
+const { scene, frame, selectedKeyframeId } = useEditorContext();
 
 function clampPercent(value: number, total: number): number {
   if (!(total > 0)) return 0;
@@ -87,7 +87,7 @@ function refreshRemoteBoxes(): void {
 }
 
 watch(
-  [canvasSvg, selectedKeyframeId, remoteSelectionSignature, () => props.showPlayer, () => props.stageElement],
+  [frame, selectedKeyframeId, remoteSelectionSignature, () => props.showPlayer, () => props.stageElement],
   async () => {
     await nextTick();
     refreshRemoteBoxes();

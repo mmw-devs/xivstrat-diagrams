@@ -80,7 +80,11 @@
 
 - `sampleScene(scene, timeMs)` 是唯一时间入口。时间被限制在 `[0, 总时长]`，返回该时刻每个对象的完整姿态、当前关键帧下标和当前步骤下标。
 - 采样是纯函数：结果只取决于场景和时刻；测试覆盖「任意顺序直接跳转」与「重新解析后再采样」结果一致。
-- `renderSceneSvg(scene, timeMs, options?)` 只调用 `sampleScene` 再输出字符串，不依赖 DOM。播放器当前用 Vue 的 `v-html` 显示每次重绘的 SVG；对象数量少时足够，后续如需大量对象或高频拖拽，再基于采样结果做属性级更新。
+- `renderSceneSvg(scene, timeMs, options?)` 只调用 `sampleScene` 再输出字符串，不依赖 DOM，继续服务于服务端 Agent 预览、步骤缩略图与静态输出。
+- Web 编辑器画布与播放器共用 `SceneStage` 三层混用渲染架构（全部对齐 `0..arena.width × 0..arena.height` 逻辑坐标系）：
+  - **底层 `ArenaBackdropCanvas`**：高分辨率副本背景图（按 `arena.background.assetId` 走素材仓库解析，加载失败回退默认 `arena.svg`）、静态辅助网格与吸附点阵，仅在背景/尺寸/网格开关变化时按 DPR 重绘。
+  - **中层 `MotionTrailCanvas`**：绘制多角色运动尾迹，轨迹数据全部来自核心 `sampleObjectTrajectory` 预采样缓存。按策略 A 设置默认模式：编辑态默认仅显示选中对象轨迹（可切换为全员 / 关闭，进入路径编辑时自动隐藏避免与引导线重叠）；播放态默认显示全员短拖尾（可切换为全时段 / 关闭）。
+  - **顶层 `SceneSvgStage`**：调用核心 `renderObjectLocalSvg(object, options)` 按 `object.id` 稳定挂载声明式 `<g>` 节点，播放与拖拽时仅更新 `transform` 与显隐，不再整棵 `v-html` 重建。外层 `<g data-id>` 不设置 SVG `transform`，确保拖拽预览偏移与协作选框 `getBBox()` 坐标一致。
 - SVG 中每个对象包在 `<g data-id="...">` 里，便于测试和以后编辑器接管指针事件；文本和属性都会做 XML 转义。
 - 角色图标由宿主传给 `renderSceneSvg` 的 `roleIconUrls(role)` 解析：素材记录只由素材仓库注册表提供，核心不内置素材数据。返回了图标地址时画图标（每个边长 `size × 2`），`label` 画在图标下方；没有图标时回退到圆形 / 菱形 / 小圆点加文本。目前只有 web 编辑器传入了这个解析函数，播放器等其他宿主仍按回退图形显示。
 - 无障碍：SVG 有 `role="img"` 和 `aria-label`（默认取场景标题）；播放器按钮有文字标签，不自动播放。

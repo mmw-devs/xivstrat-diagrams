@@ -42,6 +42,15 @@ export interface RenderResult {
   frame: SampledFrame;
 }
 
+export interface ObjectLocalSvg {
+  /** 随 pose.rotation 绕原点 (0,0) 旋转的几何部分（仅 sector / line 有值）。 */
+  rotatableSvg: string;
+  /** 始终正向显示的部分（圆 / 环 / 角色图标 / 标点 / 文字标签），以 (0,0) 为中心。 */
+  uprightSvg: string;
+}
+
+const ORIGIN_POSE: Pose = { x: 0, y: 0, rotation: 0, visible: true };
+
 /** 纯字符串渲染：不依赖 DOM，可同时用于浏览器播放器、测试和构建期静态输出。 */
 export function renderSceneSvg(scene: Scene, timeMs: number, options: RenderOptions = {}): string {
   return renderFrameSvg(scene, sampleScene(scene, timeMs), options);
@@ -87,11 +96,41 @@ export function renderFrameSvg(
   return parts.join("");
 }
 
-function effectiveLayer(object: SceneObject): number {
+export function effectiveLayer(object: SceneObject): number {
   if (object.layer !== undefined) return object.layer;
   if (object.kind === "shape") return 0;
   if (object.kind === "actor") return 20;
   return 30;
+}
+
+/**
+ * 渲染单个对象在本地原点 (0,0) 处的 SVG 片段，供前端声明式 SVG 按 object.id
+ * 稳定挂载并仅更新 transform/显隐，避免播放时整棵重建 DOM。
+ */
+export function renderObjectLocalSvg(
+  object: SceneObject,
+  options: RenderOptions = {},
+): ObjectLocalSvg {
+  if (object.kind === "actor") {
+    return { rotatableSvg: "", uprightSvg: renderActor(object, ORIGIN_POSE, options) };
+  }
+  if (object.kind === "label") {
+    return { rotatableSvg: "", uprightSvg: renderLabel(object, ORIGIN_POSE) };
+  }
+  const style = TONE_STYLES[object.tone ?? "danger"];
+  const body = renderShapeBody(object, ORIGIN_POSE, style);
+  const label = object.label
+    ? textElement(object.label, 0, 0, {
+        size: 12,
+        fill: style.stroke,
+        weight: 700,
+        halo: true,
+      })
+    : "";
+  if (object.shape === "sector" || object.shape === "line") {
+    return { rotatableSvg: body, uprightSvg: label };
+  }
+  return { rotatableSvg: "", uprightSvg: `${body}${label}` };
 }
 
 function renderObject(object: SceneObject, pose: Pose, options: RenderOptions): string {
@@ -192,32 +231,39 @@ function renderLabel(object: LabelObject, pose: Pose): string {
 
 function renderShape(object: ShapeObject, pose: Pose): string {
   const style = TONE_STYLES[object.tone ?? "danger"];
+  const body = renderShapeBody(object, pose, style);
+  const label = object.label
+    ? textElement(object.label, pose.x, pose.y, {
+        size: 12,
+        fill: style.stroke,
+        weight: 700,
+        halo: true,
+      })
+    : "";
+  return `${body}${label}`;
+}
+
+function renderShapeBody(object: ShapeObject, pose: Pose, style: ToneStyle): string {
   const { x, y, rotation } = pose;
   const paint = `fill="${style.fill}" fill-opacity="${style.fillOpacity}" stroke="${style.stroke}" stroke-width="1.5"`;
-  let body = "";
-
   switch (object.shape) {
     case "circle":
-      body = `<circle cx="${num(x)}" cy="${num(y)}" r="${num(object.radius)}" ${paint}/>`;
-      break;
+      return `<circle cx="${num(x)}" cy="${num(y)}" r="${num(object.radius)}" ${paint}/>`;
     case "ring": {
       const outer = object.outerRadius;
       const inner = object.innerRadius;
-      body = `<path d="M ${num(x - outer)} ${num(y)} a ${num(outer)} ${num(outer)} 0 1 0 ${num(outer * 2)} 0 a ${num(outer)} ${num(outer)} 0 1 0 ${num(-outer * 2)} 0 Z M ${num(x - inner)} ${num(y)} a ${num(inner)} ${num(inner)} 0 1 1 ${num(inner * 2)} 0 a ${num(inner)} ${num(inner)} 0 1 1 ${num(-inner * 2)} 0 Z" fill-rule="evenodd" ${paint}/>`;
-      break;
+      return `<path d="M ${num(x - outer)} ${num(y)} a ${num(outer)} ${num(outer)} 0 1 0 ${num(outer * 2)} 0 a ${num(outer)} ${num(outer)} 0 1 0 ${num(-outer * 2)} 0 Z M ${num(x - inner)} ${num(y)} a ${num(inner)} ${num(inner)} 0 1 1 ${num(inner * 2)} 0 a ${num(inner)} ${num(inner)} 0 1 1 ${num(-inner * 2)} 0 Z" fill-rule="evenodd" ${paint}/>`;
     }
     case "sector": {
       if (object.angle >= 360) {
-        body = `<circle cx="${num(x)}" cy="${num(y)}" r="${num(object.radius)}" ${paint}/>`;
-        break;
+        return `<circle cx="${num(x)}" cy="${num(y)}" r="${num(object.radius)}" ${paint}/>`;
       }
       const start = rotation - object.angle / 2;
       const end = rotation + object.angle / 2;
       const [x1, y1] = polar(x, y, object.radius, start);
       const [x2, y2] = polar(x, y, object.radius, end);
       const largeArc = object.angle > 180 ? 1 : 0;
-      body = `<path d="M ${num(x)} ${num(y)} L ${num(x1)} ${num(y1)} A ${num(object.radius)} ${num(object.radius)} 0 ${largeArc} 1 ${num(x2)} ${num(y2)} Z" ${paint}/>`;
-      break;
+      return `<path d="M ${num(x)} ${num(y)} L ${num(x1)} ${num(y1)} A ${num(object.radius)} ${num(object.radius)} 0 ${largeArc} 1 ${num(x2)} ${num(y2)} Z" ${paint}/>`;
     }
     case "line": {
       const angle = (rotation * Math.PI) / 180;
@@ -233,7 +279,7 @@ function renderShape(object: ShapeObject, pose: Pose): string {
         [x + dirX * halfLength + perpX * halfWidth, y + dirY * halfLength + perpY * halfWidth],
         [x - dirX * halfLength + perpX * halfWidth, y - dirY * halfLength + perpY * halfWidth],
       ];
-      body = `<polygon points="${corners.map(([px, py]) => `${num(px)},${num(py)}`).join(" ")}" ${paint}/>`;
+      let body = `<polygon points="${corners.map(([px, py]) => `${num(px)},${num(py)}`).join(" ")}" ${paint}/>`;
       if (object.arrow) {
         const tipX = x + dirX * (halfLength + 7);
         const tipY = y + dirY * (halfLength + 7);
@@ -242,19 +288,9 @@ function renderShape(object: ShapeObject, pose: Pose): string {
         const width = 6;
         body += `<polygon points="${num(tipX)},${num(tipY)} ${num(baseX + perpX * width)},${num(baseY + perpY * width)} ${num(baseX - perpX * width)},${num(baseY - perpY * width)}" fill="${style.stroke}"/>`;
       }
-      break;
+      return body;
     }
   }
-
-  const label = object.label
-    ? textElement(object.label, x, y, {
-        size: 12,
-        fill: style.stroke,
-        weight: 700,
-        halo: true,
-      })
-    : "";
-  return `${body}${label}`;
 }
 
 /** rotation: 0 度朝正上方，顺时针为正。 */

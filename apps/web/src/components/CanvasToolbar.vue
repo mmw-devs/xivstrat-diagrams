@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useEditorContext } from "../composables/editorContext";
 import { objectDisplay } from "../composables/editorLabels";
+import type { TrailMode } from "../trails";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
@@ -9,15 +10,23 @@ const props = defineProps<{
   grid: boolean;
   stepIndex: number;
   routing: boolean;
+  trailMode: TrailMode;
 }>();
 
 const emit = defineEmits<{
   focusMode: [];
   toggleGrid: [];
   toggleSnap: [];
+  cycleTrail: [];
   steps: [];
   jump: [index: number];
 }>();
+
+const trailLabel = computed(() => {
+  if (props.trailMode === "selected") return "选中";
+  if (props.trailMode === "all") return "全员";
+  return "关";
+});
 
 const {
   previewing: showPlayer,
@@ -85,6 +94,10 @@ watch(
     </button>
     <button v-if="routing" class="btn small primary" title="结束路径编辑（Esc）" @click="path.finish"><UiIcon name="check" :size="15" />完成</button>
     <template v-else>
+      <button class="btn small trail-toggle" aria-label="运动尾迹" :aria-pressed="trailMode !== 'off'"
+        :title="`运动尾迹：${trailLabel}（点击切换：选中 / 全员 / 关）`" @click="emit('cycleTrail')">
+        <UiIcon name="trail" :size="15" /><span class="trail-text">{{ trailLabel }}</span>
+      </button>
       <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线" aria-label="辅助线" @click="emit('toggleGrid')">
         <UiIcon name="grid" :size="17" />
       </button>
@@ -105,8 +118,8 @@ watch(
 .jump:hover { color: var(--accent); }
 .jump[aria-current] { color: var(--accent-strong); font-weight: 600; box-shadow: inset 0 -3px var(--accent); }
 .jump[aria-current] b { background: var(--accent); color: white; }
-.snap-toggle { color: var(--muted); background: transparent; }
-.snap-toggle[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
+.snap-toggle, .trail-toggle { color: var(--muted); background: transparent; }
+.snap-toggle[aria-pressed=true], .trail-toggle[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
 .curve-active { color: var(--accent-strong); background: var(--accent-soft); font-weight: 600; }
 .path-entry { color: var(--accent-strong); border-color: var(--accent-border); }
 .path-bar { height: 47px; gap: 6px; }
@@ -118,6 +131,7 @@ watch(
   .route-info { display: none; }
   .path-bar { gap: 2px; }
   .path-bar .btn { padding: 4px 6px; gap: 4px; }
+  .trail-text { display: none; }
 }
 @container (max-width: 380px) {
   .path-bar .btn :deep(svg) { display: none; }
