@@ -5,10 +5,12 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   TONE_STYLES,
+  buildRoutePolyline,
   findActiveStepIndex,
   getSceneDuration,
   renderFrameSvg,
   renderSceneSvg,
+  sampleObjectTrajectory,
   sampleScene,
   type Scene,
 } from "../src/runtime.ts";
@@ -37,10 +39,16 @@ test("runtime entrypoint samples and renders without validation modules", () => 
   const svg = renderSceneSvg(scene, 500);
   assert.equal(svg, renderFrameSvg(scene, frame));
   assert.match(svg, /cx="50"/);
+
+  const curve = buildRoutePolyline([[0, 0], [50, 50], [100, 0]], "smooth", 4);
+  assert.ok(curve.length > 3);
+  const trajectory = sampleObjectTrajectory(scene, "L1", { stepMs: 250 });
+  assert.equal(trajectory.length, 1);
+  assert.equal(trajectory[0]!.points.at(-1)?.x, 80);
 });
 
 test("runtime dependency graph has no runtime imports of zod or schema", () => {
-  for (const file of ["runtime.ts", "sample.ts", "svg.ts"]) {
+  for (const file of ["runtime.ts", "path.ts", "sample.ts", "svg.ts"]) {
     const source = fs.readFileSync(path.join(SRC_DIR, file), "utf8");
     // 剔除 import type 语句后，不应存在任何 zod / xivstrat-reference / schema 运行时导入
     const runtimeImports = source.matchAll(/^\s*(?:import|export)\s+(?!type\b)[\s\S]*?from\s+["']([^"']+)["']/gm);

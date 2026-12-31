@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  applyEasing,
+  buildRoutePolyline,
   findActiveStepIndex,
   getSceneDuration,
   parseScene,
+  sampleObjectTrajectory,
   sampleScene,
   validateScene,
   type Scene,
@@ -271,4 +274,125 @@ test("示例场景：换边全程不进入红圈，1200 / 4800 / 6200 / 8000ms �
   assert.deepEqual([stacked.poses.D4?.x, stacked.poses.D4?.y], [373.5, 325]);
   assert.equal(stacked.stepIndex, 4);
   assert.equal(stacked.poses.zone?.visible, false);
+});
+
+test("向心 Catmull-Rom 平滑曲线严格穿过控制点且在拐角间平滑弯曲", () => {
+  const control: Array<[number, number]> = [[0, 0], [50, 100], [100, 0]];
+  const smooth = buildRoutePolyline(control, "smooth", 8);
+  assert.ok(smooth.length > control.length);
+  // 起止点与中间控制点必须被精确经过
+  assert.deepEqual(smooth[0], [0, 0]);
+  assert.deepEqual(smooth[8], [50, 100]);
+  assert.deepEqual(smooth.at(-1), [100, 0]);
+  // 平滑曲线中点应区别于折线直线段（y 不再线性落在 50）
+  assert.ok(smooth[4]![1] > 50 && smooth[4]![1] < 100, `期望弯曲点 y∈(50,100)，实际 ${smooth[4]![1]}`);
+
+  // 相邻重复点与首尾重合回环不得产生 NaN
+  const loop = buildRoutePolyline([[10, 10], [10, 10], [60, 10], [60, 60], [10, 10]], "smooth", 8);
+  assert.ok(loop.length > 0);
+  for (const [x, y] of loop) {
+    assert.ok(Number.isFinite(x) && Number.isFinite(y));
+  }
+});
+
+test("四种缓动函数按归一化时间插值坐标与朝向，且任意跳转与顺序采样一致", () => {
+  const easings = ["linear", "ease-in", "ease-out", "ease-in-out"] as const;
+  for (const easing of easings) {
+    const scene = parseScene(
+      singleScene([
+        { id: "k0", atMs: 0, states: { a: { x: 0, y: 0, rotation: 0 } } },
+        {
+          id: "k1",
+          atMs: 1000,
+          states: { a: { x: 100, y: 0, rotation: 100 } },
+          transitions: { a: { mode: "linear", easing } },
+        },
+      ]),
+    );
+    for (const time of [0, 250, 500, 750, 1000]) {
+      const expected = applyEasing(time / 1000, easing) * 100;
+      const frame = sampleScene(scene, time);
+      close(frame.poses.a!.x, expected, 1e-6);
+      close(frame.poses.a!.rotation, expected, 1e-6);
+    }
+  }
+  assert.ok(applyEasing(0.25, "ease-in") < 0.25);
+  assert.ok(applyEasing(0.25, "ease-out") > 0.25);
+  close(applyEasing(0.5, "ease-in-out"), 0.5, 1e-6);
+
+  // 平滑曲线 + 缓动的纯函数一致性
+  const curved = parseScene(
+    singleScene([
+      { id: "k0", atMs: 0, states: { a: { x: 0, y: 0 } } },
+      {
+        id: "k1",
+        atMs: 1000,
+        states: { a: { x: 100, y: 0 } },
+        transitions: { a: { mode: "via", via: [[50, 80]], curve: "smooth", easing: "ease-in-out" } },
+      },
+    ]),
+  );
+  const times = [0, 150, 500, 850, 1000];
+  const sequential = times.map((time) => sampleScene(curved, time).poses.a);
+  for (const [index, time] of [...times].reverse().entries()) {
+    const revIndex = times.length - 1 - index;
+    assert.deepEqual(sampleScene(curved, time).poses.a, sequential[revIndex]);
+  }
+});
+
+test("sampleObjectTrajectory 输出可见移动段、跳过隐藏与 cut，并正确裁剪时间窗", () => {
+  const scene = parseScene(
+    singleScene([
+      { id: "k0", atMs: 0, states: { a: { x: 0, y: 0, visible: true } } },
+      {
+        id: "k1",
+        atMs: 1000,
+        states: { a: { x: 100, y: 0, visible: false } },
+        transitions: { a: { mode: "via", via: [[50, 60]], curve: "smooth", easing: "ease-in-out" } },
+      },
+      {
+        id: "k2",
+        atMs: 2000,
+        states: { a: { x: 120, y: 80, visible: true } },
+        transitions: { a: { mode: "linear" } },
+      },
+      {
+        id: "k3",
+        atMs: 3000,
+        states: { a: { x: 20, y: 80, visible: true } },
+        transitions: { a: { mode: "cut" } },
+      },
+      {
+        id: "k4",
+        atMs: 4000,
+        states: { a: { x: 20, y: 180, visible: true } },
+        transitions: { a: { mode: "linear" } },
+      },
+    ]),
+  );
+
+  // 全时段：仅 k0→k1（运动期间可见）和 k3→k4（cut 后的直线移动）产出轨迹
+  const full = sampleObjectTrajectory(scene, "a", { stepMs: 200 });
+  assert.equal(full.length, 2);
+  assert.equal(full[0]!.fromMs, 0);
+  assert.equal(full[0]!.toMs, 1000);
+  assert.equal(full[0]!.points[0]!.timeMs, 0);
+  assert.equal(full[0]!.points.at(-1)!.timeMs, 1000);
+  close(full[0]!.points.at(-1)!.x, 100, 1e-6);
+  close(full[0]!.points.at(-1)!.y, 0, 1e-6);
+  assert.equal(full[1]!.fromMs, 3000);
+  assert.equal(full[1]!.toMs, 4000);
+  assert.equal(full[1]!.points[0]!.y, 80);
+  assert.equal(full[1]!.points.at(-1)!.y, 180);
+
+  // 裁剪到 [250, 750]
+  const clipped = sampleObjectTrajectory(scene, "a", { fromMs: 250, toMs: 750, stepMs: 200 });
+  assert.equal(clipped.length, 1);
+  assert.equal(clipped[0]!.fromMs, 250);
+  assert.equal(clipped[0]!.toMs, 750);
+  assert.equal(clipped[0]!.points[0]!.timeMs, 250);
+  assert.equal(clipped[0]!.points.at(-1)!.timeMs, 750);
+
+  // 不存在的对象返回空数组
+  assert.deepEqual(sampleObjectTrajectory(scene, "missing"), []);
 });

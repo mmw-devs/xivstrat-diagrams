@@ -429,14 +429,27 @@ export function createApp(options: AppOptions): App {
         ) {
           throw conflict();
         }
+        const step = op.step as Step | undefined;
+        if (
+          step !== undefined &&
+          (!step || typeof step !== "object" || typeof step.id !== "string" || typeof step.title !== "string" || typeof step.atMs !== "number")
+        ) {
+          throw new HttpError(400, "invalid_op", "新增步骤的参数不完整");
+        }
         const plan = planAddKeyframe(current, {
           id: keyframe.id,
           atMs: keyframe.atMs,
           states: keyframe.states as Parameters<typeof planAddKeyframe>[1]["states"],
           transitions: keyframe.transitions as Parameters<typeof planAddKeyframe>[1]["transitions"],
+          ...(step ? { step } : {}),
         });
         if (!plan.ok) throw new HttpError(422, "invalid_edit", "新增关键帧后场景未通过校验", plan.issues);
-        addKeyframe(room.doc, plan.keyframe, { origin: "server-structure" });
+        const isIntermediate = plan.keyframe.atMs < last.atMs;
+        if (step || isIntermediate) {
+          syncScene(room.doc, plan.scene, { origin: "server-structure" });
+        } else {
+          addKeyframe(room.doc, plan.keyframe, { origin: "server-structure" });
+        }
         sendJson(response, 200, { ok: true, keyframeId: plan.keyframe.id });
         return;
       }
@@ -446,11 +459,16 @@ export function createApp(options: AppOptions): App {
         if (typeof keyframeId !== "string" || typeof op.expectedAtMs !== "number") {
           throw new HttpError(400, "invalid_op", "删除关键帧的参数不完整");
         }
+        const removeBoundSteps = op.removeBoundSteps === true;
         const existing = current.keyframes.find((keyframe) => keyframe.id === keyframeId);
         if (!existing || existing.atMs !== op.expectedAtMs) throw conflict();
-        const plan = planRemoveKeyframe(current, keyframeId);
+        const plan = planRemoveKeyframe(current, keyframeId, { removeBoundSteps });
         if (!plan.ok) throw new HttpError(422, "invalid_edit", "删除关键帧后场景未通过校验", plan.issues);
-        if (!removeKeyframe(room.doc, keyframeId, { origin: "server-structure" })) throw conflict();
+        if (removeBoundSteps) {
+          syncScene(room.doc, plan.scene, { origin: "server-structure" });
+        } else if (!removeKeyframe(room.doc, keyframeId, { origin: "server-structure" })) {
+          throw conflict();
+        }
         sendJson(response, 200, { ok: true });
         return;
       }
@@ -465,11 +483,14 @@ export function createApp(options: AppOptions): App {
         ) {
           throw new HttpError(400, "invalid_op", "修改关键帧时间的参数不完整");
         }
+        const syncSteps = op.syncSteps === true;
         const existing = current.keyframes.find((keyframe) => keyframe.id === keyframeId);
         if (!existing || existing.atMs !== op.expectedAtMs) throw conflict();
-        const plan = planKeyframeTime(current, keyframeId, atMs);
+        const plan = planKeyframeTime(current, keyframeId, atMs, { syncSteps });
         if (!plan.ok) throw new HttpError(422, "invalid_edit", "修改关键帧时间后场景未通过校验", plan.issues);
-        if (!updateKeyframeTime(room.doc, keyframeId, atMs, { origin: "server-structure" })) {
+        if (syncSteps) {
+          syncScene(room.doc, plan.scene, { origin: "server-structure" });
+        } else if (!updateKeyframeTime(room.doc, keyframeId, atMs, { origin: "server-structure" })) {
           throw conflict();
         }
         sendJson(response, 200, { ok: true });
@@ -527,8 +548,7 @@ export function createApp(options: AppOptions): App {
         if (current.steps?.some((item) => item.id === step.id)) throw conflict();
         const plan = planAddStep(current, step);
         if (!plan.ok) throw new HttpError(422, "invalid_edit", "新增步骤后场景未通过校验", plan.issues);
-        const savedStep = plan.scene.steps?.find((item) => item.id === step.id);
-        if (!savedStep || !addStep(room.doc, savedStep, { origin: "server-structure" })) throw conflict();
+        syncScene(room.doc, plan.scene, { origin: "server-structure" });
         sendJson(response, 200, { ok: true, stepId: step.id });
         return;
       }

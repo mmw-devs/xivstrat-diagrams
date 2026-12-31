@@ -35,9 +35,10 @@ export type StructureOp =
       };
       expectedLastId: string;
       expectedLastAtMs: number;
+      step?: Step;
     }
-  | { type: "remove-keyframe"; keyframeId: string; expectedAtMs: number }
-  | { type: "update-keyframe-time"; keyframeId: string; atMs: number; expectedAtMs: number }
+  | { type: "remove-keyframe"; keyframeId: string; expectedAtMs: number; removeBoundSteps?: boolean }
+  | { type: "update-keyframe-time"; keyframeId: string; atMs: number; expectedAtMs: number; syncSteps?: boolean }
   | { type: "add-object"; object: SceneObject; pose: SceneState; keyframeId?: string }
   | { type: "remove-object"; objectId: string }
   | { type: "add-step"; step: Step }

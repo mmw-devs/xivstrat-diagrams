@@ -1,23 +1,43 @@
 import { computed, onBeforeUnmount, ref } from "vue";
+import type { SceneState } from "@xivstrat/diagram-core";
 import { setObjectState } from "@xivstrat/diagram-editor";
 import type { SceneRoom } from "./useSceneRoom";
 import type { EditorSelection } from "./useEditorSelection";
+import type { CanvasModeState } from "./useCanvasMode";
+import type { TimelinePlaybackState } from "./useTimelinePlayback";
+import type { KeyframeActions } from "./useKeyframeActions";
 import { clamp, round1 } from "./utils";
 import { moveOffset, type DragItem } from "../gridSnap";
 
 interface MarqueeRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
 }
 
 type DragMode = "move" | "marquee" | null;
 
-export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
-  const dragging = ref(false);
+export function useCanvasDrag(
+  room: SceneRoom,
+  selection: EditorSelection,
+  canvasMode: CanvasModeState,
+  playback: TimelinePlaybackState,
+  ensureEditableKeyframeForEdit: KeyframeActions["ensureEditableKeyframeForEdit"],
+  onObjectClick?: (objectId: string) => void,
+) {
+  const dragging = canvasMode.isDragging;
+  const grid = ref(true);
   const snapEnabled = ref(false);
   const shouldSnap = (event: MouseEvent) => snapEnabled.value && !event.altKey;
+  function toggleSnap(): void {
+    snapEnabled.value = !snapEnabled.value;
+    if (snapEnabled.value) grid.value = true;
+  }
+  function toggleGrid(): void {
+    grid.value = !grid.value;
+    if (!grid.value) snapEnabled.value = false;
+  }
   const marqueeRect = ref<MarqueeRect | null>(null);
   const previewOffset = ref<{ x: number; y: number } | null>(null);
 
@@ -26,6 +46,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
   let pointerDown = { x: 0, y: 0 };
   let moved = false;
   let additive = false;
+  let altNarrow = false;
   let hitId = "";
   let moveStart: { x: number; y: number } = { x: 0, y: 0 };
   let moveDelta = { x: 0, y: 0 };
@@ -76,7 +97,11 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
   onBeforeUnmount(() => window.clearTimeout(cursorTimer));
 
   const canDrag = computed(
-    () => !!selection.selectedKeyframe.value && (room.localMode || room.synced.value) && !room.structureBusy.value,
+    () =>
+      !!selection.selectedKeyframe.value &&
+      (room.localMode || room.synced.value) &&
+      !room.structureBusy.value &&
+      !playback.playing.value,
   );
 
   function svgRect(): DOMRect | null {
@@ -130,20 +155,16 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
 
   function updateMarqueeRect(): void {
     const current = room.scene.value;
-    const svg = svgRect();
-    const stage = stageRect();
-    if (!current || !svg || !stage) return;
+    if (!current || !(current.arena.width > 0 && current.arena.height > 0)) return;
     const minX = Math.min(marqueeStart.x, marqueeCurrent.x);
     const maxX = Math.max(marqueeStart.x, marqueeCurrent.x);
     const minY = Math.min(marqueeStart.y, marqueeCurrent.y);
     const maxY = Math.max(marqueeStart.y, marqueeCurrent.y);
-    const left = svg.left - stage.left + (minX / current.arena.width) * svg.width;
-    const top = svg.top - stage.top + (minY / current.arena.height) * svg.height;
     marqueeRect.value = {
-      left,
-      top,
-      width: ((maxX - minX) / current.arena.width) * svg.width,
-      height: ((maxY - minY) / current.arena.height) * svg.height,
+      leftPct: (minX / current.arena.width) * 100,
+      topPct: (minY / current.arena.height) * 100,
+      widthPct: ((maxX - minX) / current.arena.width) * 100,
+      heightPct: ((maxY - minY) / current.arena.height) * 100,
     };
   }
 
@@ -152,7 +173,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     const maxX = Math.max(marqueeStart.x, marqueeCurrent.x);
     const minY = Math.min(marqueeStart.y, marqueeCurrent.y);
     const maxY = Math.max(marqueeStart.y, marqueeCurrent.y);
-    const frame = selection.frame.value;
+    const frame = playback.displayFrame.value;
     if (!frame) return [];
     return selection.objects.value
       .filter((object) => {
@@ -168,20 +189,23 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     const keyframe = selection.selectedKeyframe.value;
     if (!current || !connection || !keyframe) return;
     if (round1(moveDelta.x) === 0 && round1(moveDelta.y) === 0) return;
+    const overrides: Record<string, Partial<SceneState>> = {};
+    for (const item of moveItems) {
+      overrides[item.id] = {
+        x: round1(clamp(item.startX + moveDelta.x, 0, current.arena.width)),
+        y: round1(clamp(item.startY + moveDelta.y, 0, current.arena.height)),
+      };
+    }
+    if (playback.isBetweenKeyframes.value) {
+      void ensureEditableKeyframeForEdit({ initialStateOverrides: overrides });
+      return;
+    }
     const doc = connection.doc;
     room.stopCapturing();
     doc.transact(
       () => {
-        for (const item of moveItems) {
-          const x = round1(clamp(item.startX + moveDelta.x, 0, current.arena.width));
-          const y = round1(clamp(item.startY + moveDelta.y, 0, current.arena.height));
-          setObjectState(
-            doc,
-            keyframe.id,
-            item.id,
-            { x, y },
-            { origin: room.origin.value },
-          );
+        for (const [id, patch] of Object.entries(overrides)) {
+          setObjectState(doc, keyframe.id, id, patch, { origin: room.origin.value });
         }
       },
       room.origin.value,
@@ -192,7 +216,10 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
 
   function onCanvasPointerDown(event: PointerEvent): void {
     if (event.button !== 0 || mode || !event.isPrimary) return;
-    if (!canDrag.value) return;
+    if (playback.playing.value) {
+      playback.pause();
+    }
+    if (!canDrag.value || !canvasMode.isIdle.value) return;
     const point = pointerToArena(event);
     if (!point) return;
     const stage = event.currentTarget as HTMLElement;
@@ -201,36 +228,59 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     pointerDown = { x: event.clientX, y: event.clientY };
     moved = false;
     additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    altNarrow = event.altKey && !additive;
     hitId = findHitObjectId(event);
     moveDelta = { x: 0, y: 0 };
 
     if (hitId) {
-      if (additive) {
-        selection.selectObject(hitId, { additive: true });
+      const hitObj = selection.objects.value.find((object) => object.id === hitId);
+      const groupName = hitObj?.group;
+      const groupIds = groupName
+        ? selection.objects.value.filter((object) => object.group === groupName).map((object) => object.id)
+        : [];
+      if (altNarrow) {
+        selection.selectObject(hitId);
+      } else if (additive) {
+        if (groupIds.length > 1) {
+          const allSelected = groupIds.every((id) => selection.selectedObjectIds.value.includes(id));
+          if (allSelected) {
+            selection.selectObjects(
+              selection.selectedObjectIds.value.filter((id) => !groupIds.includes(id)),
+            );
+          } else {
+            const ordered = [...groupIds.filter((id) => id !== hitId), hitId];
+            selection.selectObjects(ordered, { additive: true });
+          }
+        } else {
+          selection.selectObject(hitId, { additive: true });
+        }
         if (!selection.selectedObjectIds.value.includes(hitId)) {
           mode = null;
-          dragging.value = false;
           releaseCapture(stage, event.pointerId);
           return;
         }
       } else if (!selection.selectedObjectIds.value.includes(hitId)) {
-        selection.selectObject(hitId);
+        if (groupIds.length > 1) {
+          const ordered = [...groupIds.filter((id) => id !== hitId), hitId];
+          selection.selectObjects(ordered);
+        } else {
+          selection.selectObject(hitId);
+        }
       }
-      const frame = selection.frame.value;
+      const frame = playback.displayFrame.value;
       moveItems = selection.selectedObjectIds.value
         .map((id) => {
           const pose = frame?.poses[id];
           return pose && pose.visible ? { id, startX: pose.x, startY: pose.y } : null;
         })
         .filter((item): item is DragItem => !!item);
-      if (moveItems.length === 0) {
+      if (moveItems.length === 0 || !canvasMode.startObjectDrag(event.pointerId, hitId)) {
         mode = null;
         releaseCapture(stage, event.pointerId);
         return;
       }
       moveStart = point;
       mode = "move";
-      dragging.value = true;
       event.preventDefault();
       return;
     }
@@ -240,8 +290,12 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     marqueeStart = point;
     marqueeCurrent = point;
     marqueeRect.value = null;
+    if (!canvasMode.startMarquee(event.pointerId)) {
+      mode = null;
+      releaseCapture(stage, event.pointerId);
+      return;
+    }
     mode = "marquee";
-    dragging.value = true;
     event.preventDefault();
   }
 
@@ -280,7 +334,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     const currentMode = mode;
     const wasMoved = moved;
     mode = null;
-    dragging.value = false;
+    canvasMode.finishGesture();
     releaseCapture(event.currentTarget as HTMLElement, event.pointerId);
 
     if (currentMode === "move") {
@@ -289,9 +343,30 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
       if (canceled) return;
       if (wasMoved) {
         commitMove();
-      } else if (!additive && hitId && selection.selectedObjectIds.value.length > 1) {
-        // 在多选状态里单击某个对象：收窄为只选中它。
-        selection.selectObject(hitId);
+      } else if (hitId) {
+        if (altNarrow) {
+          selection.selectObject(hitId);
+        } else if (!additive && selection.selectedObjectIds.value.length > 1) {
+          const hitObj = selection.objects.value.find((object) => object.id === hitId);
+          const groupName = hitObj?.group;
+          const groupIds = groupName
+            ? selection.objects.value.filter((object) => object.group === groupName).map((object) => object.id)
+            : [];
+          const onlyThisGroupSelected =
+            groupIds.length > 1 &&
+            selection.selectedObjectIds.value.length === groupIds.length &&
+            groupIds.every((id) => selection.selectedObjectIds.value.includes(id));
+          if (onlyThisGroupSelected) {
+            selection.selectObjects([...groupIds.filter((id) => id !== hitId), hitId]);
+          } else if (groupIds.length > 1) {
+            // 如果之前是多选跨组对象，单击某个已编组对象时收窄为该编组。
+            selection.selectObjects([...groupIds.filter((id) => id !== hitId), hitId]);
+          } else {
+            // 在多选状态里单击某个未编组对象：收窄为只选中它。
+            selection.selectObject(hitId);
+          }
+        }
+        onObjectClick?.(hitId);
       }
       hitId = "";
       return;
@@ -306,9 +381,22 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     }
   }
 
+  function onCanvasDblClick(event: MouseEvent): void {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const group = target.closest("[data-id]");
+    const id = group?.getAttribute("data-id") ?? "";
+    if (!id || !selection.objects.value.some((object) => object.id === id)) return;
+    selection.selectObject(id);
+    onObjectClick?.(id);
+  }
+
   return {
     dragging,
+    grid,
     snapEnabled,
+    toggleGrid,
+    toggleSnap,
     shouldSnap,
     marqueeRect,
     previewOffset,
@@ -317,6 +405,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection) {
     onCanvasPointerMove,
     onCanvasPointerUp,
     onCanvasPointerLeave,
+    onCanvasDblClick,
   };
 }
 

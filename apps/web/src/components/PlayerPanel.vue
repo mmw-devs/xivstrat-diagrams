@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Scene } from "@xivstrat/diagram-core";
-import { findActiveStepIndex, getSceneDuration, renderSceneSvg } from "@xivstrat/diagram-core";
-import { resolveActorIconUrls } from "../assets";
+import { findActiveStepIndex, getSceneDuration, sampleScene } from "@xivstrat/diagram-core";
+import type { TrailMode } from "../trails";
+import SceneStage from "./SceneStage.vue";
 import UiIcon from "./UiIcon.vue";
 
 const props = withDefaults(defineProps<{
@@ -23,12 +24,23 @@ const SPEEDS = [0.5, 1, 1.5, 2];
 let raf = 0;
 let lastTick = 0;
 
-const svg = computed(() => {
-  if (!props.scene) return "";
-  return renderSceneSvg(props.scene, timeMs.value, {
-    ariaLabel: props.scene.title ?? "站位图",
-    roleIconUrls: resolveActorIconUrls,
-  });
+// 策略 A：播放器默认显示全员短拖尾，可切换为全时段或关闭。
+const trailMode = ref<TrailMode>("active");
+const trailLabel = computed(() => {
+  if (trailMode.value === "active") return "尾迹：拖尾";
+  if (trailMode.value === "all") return "尾迹：全程";
+  return "尾迹：关闭";
+});
+
+function cycleTrailMode(): void {
+  if (trailMode.value === "active") trailMode.value = "all";
+  else if (trailMode.value === "all") trailMode.value = "off";
+  else trailMode.value = "active";
+}
+
+const frame = computed(() => {
+  if (!props.scene) return null;
+  return sampleScene(props.scene, timeMs.value);
 });
 
 const steps = computed(() => props.scene?.steps ?? []);
@@ -162,7 +174,16 @@ defineExpose({ focus: () => rootRef.value?.focus({ preventScroll: true }), toggl
       </nav>
 
       <div class="player-stage">
-        <div class="stage-wrap" :style="{ '--ratio': scene.arena.width / scene.arena.height }" v-html="svg"></div>
+        <div class="stage-slot" :style="{ '--ratio': scene.arena.width / scene.arena.height }">
+          <SceneStage
+            v-if="frame"
+            :scene="scene"
+            :frame="frame"
+            :time-ms="timeMs"
+            :trail-mode="trailMode"
+            :aria-label="scene.title ?? '站位图'"
+          />
+        </div>
       </div>
       <p v-if="isFullscreen && activeStep?.description" class="step-desc">{{ activeStep.description }}</p>
 
@@ -206,6 +227,10 @@ defineExpose({ focus: () => rootRef.value?.focus({ preventScroll: true }), toggl
             <option v-for="item in SPEEDS" :key="item" :value="item">{{ item }}×</option>
           </select>
           <button
+            class="btn" type="button" :aria-pressed="trailMode !== 'off'" :aria-label="trailLabel"
+            :title="`${trailLabel}（点击切换：拖尾 / 全程 / 关闭）`" @click="cycleTrailMode"
+          ><UiIcon name="trail" /></button>
+          <button
             class="btn" type="button" :aria-pressed="loop" aria-label="循环播放"
             :title="loop ? '关闭循环' : '循环播放'" @click="loop = !loop"
           ><UiIcon name="loop" /></button>
@@ -241,7 +266,7 @@ defineExpose({ focus: () => rootRef.value?.focus({ preventScroll: true }), toggl
   place-items: center;
   container-type: size;
 }
-.stage-wrap {
+.stage-slot {
   width: min(100cqw, calc(100cqh * var(--ratio)));
   aspect-ratio: var(--ratio);
 }

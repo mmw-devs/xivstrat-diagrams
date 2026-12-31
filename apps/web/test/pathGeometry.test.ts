@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Point } from "@xivstrat/diagram-core";
-import { MAX_WAYPOINTS, simplifyStroke } from "../src/pathGeometry.ts";
+import { MAX_WAYPOINTS, movementTransition, simplifyStroke } from "../src/pathGeometry.ts";
 
 test("没有中间点、重复采样或抖动未超出容差时，路径无需途经点", () => {
   assert.deepEqual(simplifyStroke([], 0), []);
@@ -31,4 +31,34 @@ test("长笔画最多保留 16 点，靠近末尾的大偏差仍优先保留", (
   assert.equal(via.length, MAX_WAYPOINTS);
   assert.ok(via.some(([x]) => x === 19_900));
   assert.ok(via.every(([x], i) => x > (i ? via[i - 1][0] : 0) && x < 20_000));
+});
+
+test("movementTransition 保留平滑曲线与缓动，清空途经点切回 linear 时移除 curve", () => {
+  const smooth = movementTransition([[20, 30]], {
+    mode: "via",
+    via: [[10, 10]],
+    curve: "smooth",
+    easing: "ease-in-out",
+    startAtMs: 100,
+    endAtMs: 900,
+  });
+  assert.deepEqual(smooth, {
+    mode: "via",
+    via: [[20, 30]],
+    curve: "smooth",
+    easing: "ease-in-out",
+    startAtMs: 100,
+    endAtMs: 900,
+  });
+
+  const linear = movementTransition([], smooth);
+  assert.deepEqual(linear, {
+    mode: "linear",
+    easing: "ease-in-out",
+    startAtMs: 100,
+    endAtMs: 900,
+  });
+
+  const defaultLinear = movementTransition([], { mode: "linear", easing: "linear" });
+  assert.deepEqual(defaultLinear, { mode: "linear" });
 });

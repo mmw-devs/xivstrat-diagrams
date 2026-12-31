@@ -2,6 +2,7 @@ import {
   DEFAULT_ASSET_BASE_URL,
   allAssets,
   getAsset,
+  getAssetByIdentifier,
   getRole,
   resolveAssetUrl,
 } from "@mmw-devs/xivstrat-reference";
@@ -57,6 +58,23 @@ export function resolveActorIconUrls(role: string): readonly string[] | undefine
   }
   if (!urls) return undefined;
   return urls.some((url) => unavailable.has(url)) ? undefined : urls;
+}
+
+export function markAssetUnavailable(url: string): void {
+  if (url) unavailable.add(url);
+}
+
+/**
+ * 解析场地背景图 URL：优先查素材仓库注册表，否则按相对/绝对路径直接基于
+ * assetBaseUrl 解析。缺失或加载失败时返回 undefined，交由底图 Canvas 回退默认场地。
+ */
+export function resolveBackgroundUrl(assetId?: string | null): string | undefined {
+  const id = typeof assetId === "string" ? assetId.trim() : "";
+  if (!id) return undefined;
+  const record = getAssetByIdentifier(id);
+  const rawPath = record?.icons[0] ?? id;
+  const url = resolveAssetUrl(rawPath, assetBaseUrl);
+  return unavailable.has(url) ? undefined : url;
 }
 
 export function onAssetError(event: Event): void {

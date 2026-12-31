@@ -3,11 +3,13 @@ import type { Point, Transition } from "@xivstrat/diagram-core";
 // 与场景格式 transitionSchema.via 的上限一致。
 export const MAX_WAYPOINTS = 16;
 
-/** 手绘、清空与属性栏切换共用同一套移动时间规则。 */
+/** 手绘、清空与属性栏切换共用同一套移动时间与曲线规则。 */
 export function movementTransition(points: readonly Point[], previous: Transition | null): Transition {
   const transition: Transition = points.length
     ? { mode: "via", via: points.map(([x, y]) => [x, y]) }
     : { mode: "linear" };
+  if (points.length && previous?.curve === "smooth") transition.curve = "smooth";
+  if (previous?.easing && previous.easing !== "linear") transition.easing = previous.easing;
   if (previous?.startAtMs !== undefined) transition.startAtMs = previous.startAtMs;
   if (previous?.endAtMs !== undefined) transition.endAtMs = previous.endAtMs;
   return transition;

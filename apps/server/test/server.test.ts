@@ -1220,3 +1220,108 @@ test("请求体超过上限时返回 413", async (t) => {
   const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
   assert.equal(created.status, 201);
 });
+
+test("结构性操作支持关键帧与绑定步骤的原子创建、同步移动与删除", async (t) => {
+  const { app, baseUrl } = await setup(t);
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene: baseScene() });
+  const { id, editToken } = created.body;
+
+  const added = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    {
+      op: {
+        type: "add-keyframe",
+        keyframe: { id: "k3", atMs: 3000, states: { a: { x: 120, y: 120 } } },
+        expectedLastId: "k2",
+        expectedLastAtMs: 2000,
+        step: { id: "s3", title: "集合", atMs: 3000 },
+      },
+    },
+    editToken,
+  );
+  assert.equal(added.status, 200);
+
+  const moved = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    {
+      op: {
+        type: "update-keyframe-time",
+        keyframeId: "k3",
+        atMs: 3500,
+        expectedAtMs: 3000,
+        syncSteps: true,
+      },
+    },
+    editToken,
+  );
+  assert.equal(moved.status, 200);
+  const room = app.rooms.rooms.get(id)!;
+  const afterMove = readScene(room.doc) as { keyframes: Array<{ id: string; atMs: number }>; steps: Array<{ id: string; atMs: number }> };
+  assert.equal(afterMove.keyframes.find((k) => k.id === "k3")?.atMs, 3500);
+  assert.equal(afterMove.steps.find((s) => s.id === "s3")?.atMs, 3500);
+
+  const removed = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    {
+      op: {
+        type: "remove-keyframe",
+        keyframeId: "k3",
+        expectedAtMs: 3500,
+        removeBoundSteps: true,
+      },
+    },
+    editToken,
+  );
+  assert.equal(removed.status, 200);
+  const afterRemove = readScene(room.doc) as { keyframes: Array<{ id: string }>; steps: Array<{ id: string }> };
+  assert.equal(afterRemove.keyframes.some((k) => k.id === "k3"), false);
+  assert.equal(afterRemove.steps.some((s) => s.id === "s3"), false);
+});
+
+test("结构性操作 add-keyframe 支持中间时刻安全插帧并修正后帧过渡区间", async (t) => {
+  const { app, baseUrl } = await setup(t);
+  const scene = baseScene();
+  scene.keyframes[2]!.transitions = {
+    a: { mode: "linear", startAtMs: 1100, endAtMs: 1900 },
+    b: { mode: "linear" },
+  };
+  const created = await api(baseUrl, "POST", "/api/scenes", { scene });
+  assert.equal(created.status, 201);
+  const { id, editToken } = created.body;
+
+  const added = await api(
+    baseUrl,
+    "POST",
+    `/api/scenes/${id}/structure`,
+    {
+      op: {
+        type: "add-keyframe",
+        keyframe: { id: "k-mid", atMs: 1500, states: { a: { x: 80, y: 80 } } },
+        expectedLastId: "k2",
+        expectedLastAtMs: 2000,
+      },
+    },
+    editToken,
+  );
+  assert.equal(added.status, 200);
+  const room = app.rooms.rooms.get(id)!;
+  const after = readScene(room.doc) as {
+    keyframes: Array<{
+      id: string;
+      atMs: number;
+      transitions?: Record<string, { mode: string; startAtMs?: number; endAtMs?: number }>;
+    }>;
+  };
+  assert.deepEqual(
+    after.keyframes.map((k) => k.id),
+    ["k0", "k1", "k-mid", "k2"],
+  );
+  assert.equal(after.keyframes[3]?.transitions?.a?.startAtMs, undefined);
+  assert.equal(after.keyframes[3]?.transitions?.a?.endAtMs, 1900);
+});

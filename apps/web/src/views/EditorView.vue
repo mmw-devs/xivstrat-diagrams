@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { provide, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { navigate } from "../navigation";
 import { editorKey } from "../composables/editorContext";
 import { useEditor } from "../composables/useEditor";
@@ -9,8 +9,7 @@ import ObjectListPanel from "../components/ObjectListPanel.vue";
 import AssetPanel from "../components/AssetPanel.vue";
 import ObjectPropertiesPanel from "../components/ObjectPropertiesPanel.vue";
 import CanvasPanel from "../components/CanvasPanel.vue";
-import KeyframePanel from "../components/KeyframePanel.vue";
-import StepPanel from "../components/StepPanel.vue";
+import ContextMenu from "../components/ContextMenu.vue";
 
 const props = defineProps<{ id: string }>();
 
@@ -19,18 +18,18 @@ provide(editorKey, editor);
 
 const tabs = [
   { id: "canvas", label: "画布", icon: "cursor" },
-  { id: "objects", label: "素材", icon: "elements" },
+  { id: "assets", label: "素材", icon: "elements" },
+  { id: "objects", label: "对象", icon: "layers" },
   { id: "props", label: "属性", icon: "settings" },
-  { id: "keyframes", label: "关键帧", icon: "frame" },
-  { id: "steps", label: "步骤", icon: "steps" },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
 const active = ref<Tab>("canvas");
 const focused = ref(false);
 const confirmDialog = ref<HTMLDialogElement>();
-const inspector = ref<HTMLElement>();
+const workspaceRef = ref<HTMLElement>();
 
 const {
+  objects,
   selectedObjectId,
   pendingDelete,
   confirmDelete,
@@ -43,18 +42,28 @@ const {
   issues,
   downloadDraft,
   recoverToValid,
+  floatingPanels,
+  contextMenu,
 } = editor;
+
+function onWindowResize(): void {
+  floatingPanels.reclampAllPanels(workspaceRef.value ?? null);
+}
+
+onMounted(() => {
+  window.addEventListener("resize", onWindowResize);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", onWindowResize);
+});
 
 watch(pendingDelete, (pending) => {
   if (pending) confirmDialog.value?.showModal();
   else confirmDialog.value?.close();
 }, { flush: "post" });
 
-watch(selectedObjectId, (id) => {
-  if (id && active.value !== "canvas" && !window.matchMedia("(max-width: 920px)").matches) active.value = "props";
-});
 watch(active, (tab) => {
-  inspector.value?.scrollTo(0, 0);
   if (tab !== "canvas" && window.matchMedia("(max-width: 920px)").matches) editor.path.finish();
 });
 watch(() => editor.path.editing, (editing) => {
@@ -90,28 +99,88 @@ watch(() => editor.path.editing, (editing) => {
         </div>
       </div>
 
-      <div class="editor-grid" :class="'show-' + active">
-        <aside class="side-panel left-panel" aria-label="素材与对象">
-          <AssetPanel @added="active = 'canvas'" />
-          <ObjectListPanel />
-        </aside>
+      <div ref="workspaceRef" class="editor-workspace" :class="'show-' + active">
         <CanvasPanel
           :focused="focused"
           @focus-mode="focused = !focused"
-          @steps="active = 'steps'; focused = false"
-          @keyframes="active = 'keyframes'; focused = false"
         />
-        <aside class="side-panel right-panel" aria-label="编辑属性">
-          <div class="inspector-tabs">
-            <button v-for="tab in tabs.slice(2)" :key="tab.id" type="button"
-              class="tab-btn" :aria-pressed="active === tab.id || (tab.id === 'props' && (active === 'canvas' || active === 'objects'))"
-              @click="active = tab.id">{{ tab.label }}</button>
+        <aside
+          class="side-panel left-panel glass-surface"
+          :class="{
+            'is-dragging-panel': floatingPanels.draggingId.value === 'assets',
+            'is-collapsed': floatingPanels.collapsed.value.assets,
+          }"
+          :style="floatingPanels.panelStyle('assets')"
+          data-panel-id="assets"
+          aria-label="素材"
+          @pointerdown.capture="floatingPanels.bringToFront('assets')"
+        >
+          <div
+            class="floating-panel-head"
+            data-panel-handle="assets"
+            title="拖动移动素材面板，双击归位"
+            @pointerdown="floatingPanels.startPanelDrag('assets', $event, { onDragStart: contextMenu.closeMenu })"
+            @dblclick="floatingPanels.resetPanel('assets')"
+          >
+            <span class="panel-grip" aria-hidden="true"></span>
+            <span class="floating-panel-title grow">素材</span>
+            <button
+              type="button"
+              class="panel-collapse-btn"
+              :title="floatingPanels.collapsed.value.assets ? '展开素材面板' : '折叠素材面板'"
+              :aria-label="floatingPanels.collapsed.value.assets ? '展开素材面板' : '折叠素材面板'"
+              :aria-expanded="!floatingPanels.collapsed.value.assets"
+              @click.stop="floatingPanels.toggleCollapsed('assets')"
+            >
+              <UiIcon name="down" :size="14" :class="{ 'is-rotated': floatingPanels.collapsed.value.assets }" />
+            </button>
           </div>
-          <div ref="inspector" class="inspector">
-            <KeyframePanel v-if="active === 'keyframes'" />
-            <StepPanel v-else-if="active === 'steps'" />
-            <ObjectPropertiesPanel v-else-if="selectedObjectId" />
-            <div v-else class="empty muted"><UiIcon name="cursor" :size="26" /><p>选择场地或列表中的对象以编辑属性</p></div>
+          <div class="side-panel-scroll">
+            <AssetPanel @added="active = 'canvas'" />
+          </div>
+        </aside>
+        <aside
+          class="side-panel right-panel glass-surface"
+          :class="{
+            'is-dragging-panel': floatingPanels.draggingId.value === 'objects',
+            'is-collapsed': floatingPanels.collapsed.value.objects,
+          }"
+          :style="floatingPanels.panelStyle('objects')"
+          data-panel-id="objects"
+          aria-label="对象"
+          @pointerdown.capture="floatingPanels.bringToFront('objects')"
+        >
+          <div
+            class="floating-panel-head"
+            data-panel-handle="objects"
+            title="拖动移动对象面板，双击归位"
+            @pointerdown="floatingPanels.startPanelDrag('objects', $event, { onDragStart: contextMenu.closeMenu })"
+            @dblclick="floatingPanels.resetPanel('objects')"
+          >
+            <span class="panel-grip" aria-hidden="true"></span>
+            <span class="floating-panel-title grow">对象（{{ objects.length }}）</span>
+            <button
+              type="button"
+              class="panel-collapse-btn"
+              :title="floatingPanels.collapsed.value.objects ? '展开对象面板' : '折叠对象面板'"
+              :aria-label="floatingPanels.collapsed.value.objects ? '展开对象面板' : '折叠对象面板'"
+              :aria-expanded="!floatingPanels.collapsed.value.objects"
+              @click.stop="floatingPanels.toggleCollapsed('objects')"
+            >
+              <UiIcon name="down" :size="14" :class="{ 'is-rotated': floatingPanels.collapsed.value.objects }" />
+            </button>
+          </div>
+          <div class="side-panel-scroll">
+            <ObjectListPanel />
+          </div>
+        </aside>
+        <aside class="mobile-props-panel glass-surface" aria-label="对象属性">
+          <div class="side-panel-scroll inspector">
+            <ObjectPropertiesPanel v-if="selectedObjectId" />
+            <div v-else class="empty muted">
+              <UiIcon name="cursor" :size="26" />
+              <p>先在画布或对象列表中选择一个对象</p>
+            </div>
           </div>
         </aside>
       </div>
@@ -128,6 +197,7 @@ watch(() => editor.path.editing, (editing) => {
           <button class="btn danger" @click="confirmDelete">确认删除</button>
         </div>
       </dialog>
+      <ContextMenu />
     </template>
   </main>
 </template>
@@ -135,35 +205,187 @@ watch(() => editor.path.editing, (editing) => {
 <style scoped>
 .panel { padding: 20px 22px; }
 .error-card, .loading-card { max-width: 620px; margin: 30px auto; }
-.editor-page { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
-.editor-page > .alert { flex: none; margin: 0; max-height: 105px; overflow: auto; }
-.editor-grid { display: grid; grid-template-columns: clamp(236px, 19vw, 302px) minmax(0, 1fr) clamp(272px, 21vw, 338px); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
-.side-panel { min-width: 0; min-height: 0; background: var(--surface); }
-.left-panel { overflow: auto; overscroll-behavior: contain; border-right: 1px solid var(--border); }
-.right-panel { display: flex; flex-direction: column; border-left: 1px solid var(--border); }
-.inspector-tabs { display: flex; padding: 0 12px; border-bottom: 1px solid var(--border); gap: 18px; }
-.inspector { overflow: auto; overscroll-behavior: contain; padding: 15px; }
-.tab-btn { border: 0; background: none; padding: 0 5px; height: 46px; font-size: 14px; cursor: pointer; color: var(--muted); }
+.editor-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: #ebe5d6;
+  background-image:
+    radial-gradient(ellipse 75% 65% at 50% 42%, rgba(255, 252, 242, 0.72), transparent 72%),
+    radial-gradient(rgba(116, 102, 82, 0.16) 1px, transparent 1px);
+  background-size: 100% 100%, 20px 20px;
+}
+.editor-page > .alert {
+  position: relative;
+  z-index: 35;
+  flex: none;
+  margin: 8px var(--dock-gap) 0;
+  border-radius: 12px;
+  max-height: 105px;
+  overflow: auto;
+  box-shadow: var(--paper-shadow-sm);
+}
+.editor-workspace {
+  --dock-left: clamp(232px, 18vw, 274px);
+  --dock-right: clamp(220px, 17vw, 260px);
+  --dock-top: 62px;
+  --dock-bottom: 220px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.side-panel {
+  position: absolute;
+  top: var(--dock-gap);
+  max-height: calc(100% - var(--dock-gap) * 2);
+  z-index: 20;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.side-panel.is-collapsed .side-panel-scroll {
+  display: none;
+}
+.mobile-props-panel {
+  display: none;
+}
+.panel-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+}
+.panel-collapse-btn:hover {
+  background: rgba(60, 50, 41, 0.08);
+  color: var(--text);
+}
+.panel-collapse-btn :deep(.is-rotated) {
+  transform: rotate(-90deg);
+}
+.left-panel { left: var(--dock-gap); width: var(--dock-left); }
+.right-panel { right: var(--dock-gap); width: var(--dock-right); }
+.floating-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--paper-border);
+  background: var(--paper-bg-soft);
+}
+.floating-panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.side-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.inspector-tabs {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--paper-border);
+  background: var(--paper-bg-soft);
+  gap: 14px;
+}
+.inspector { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 14px; }
+.tab-btn { border: 0; background: none; padding: 0 5px; height: 38px; font-size: 13px; cursor: pointer; color: var(--muted); }
 .tab-btn:hover { color: var(--accent); }
-.tab-btn[aria-pressed=true] { color: var(--accent-strong); box-shadow: inset 0 -3px var(--accent); font-weight: 600; }
-.empty { padding: 48px 10px; text-align: center; }
+.tab-btn[aria-pressed=true] { color: var(--accent-strong); box-shadow: inset 0 -2.5px var(--accent); font-weight: 600; }
+.empty { padding: 28px 10px 18px; text-align: center; }
+.empty-inspector { display: flex; flex-direction: column; gap: 12px; }
 .mobile-tabs { display: none; }
-dialog { max-width: min(91vw, 440px); border-radius: var(--radius); border: 1px solid var(--border); color: var(--text); background: var(--surface); padding: 22px; overflow-wrap: anywhere; }
+dialog {
+  max-width: min(91vw, 440px);
+  border-radius: var(--paper-radius);
+  border: 1px solid var(--paper-border);
+  color: var(--text);
+  background: var(--paper-bg-strong);
+  backdrop-filter: var(--paper-blur);
+  -webkit-backdrop-filter: var(--paper-blur);
+  box-shadow: var(--paper-shadow);
+  padding: 22px;
+  overflow-wrap: anywhere;
+}
 dialog p { margin: 12px 0 20px; }
 dialog .row { justify-content: flex-end; }
-dialog::backdrop { background: #271d1855; }
+dialog::backdrop { background: rgba(39, 29, 24, 0.34); backdrop-filter: blur(2px); }
 @media (min-width: 921px) {
   .focused .side-panel { display: none; }
-  .focused .editor-grid { grid-template-columns: minmax(0, 1fr); }
+  .focused .editor-workspace { --dock-left: 0px; --dock-right: 0px; }
+}
+@media (min-width: 921px) and (max-height: 680px) {
+  .editor-workspace { --dock-top: 56px; --dock-bottom: 190px; }
+}
+@media (min-width: 921px) and (max-height: 540px) {
+  .editor-workspace { --dock-top: 50px; --dock-bottom: 118px; }
 }
 @media (max-width: 920px) {
-  .editor-grid { grid-template-columns: minmax(0, 1fr); }
-  .mobile-tabs { display: flex; border-top: 1px solid var(--border); background: var(--surface); padding-bottom: env(safe-area-inset-bottom); }
-  .tab-btn { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 12px; gap: 3px; height: 54px; }
+  .editor-workspace {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .side-panel {
+    position: static;
+    width: auto;
+    max-height: none;
+    flex: 1;
+    margin: 8px 8px 0;
+    border-radius: 14px;
+    transform: none !important;
+  }
+  .floating-panel-head .panel-grip,
+  .panel-collapse-btn { display: none; }
+  .side-panel.is-collapsed .side-panel-scroll { display: block; }
+  .mobile-props-panel {
+    flex: 1;
+    margin: 8px 8px 0;
+    border-radius: 14px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .mobile-tabs {
+    display: flex;
+    flex: none;
+    margin: 8px;
+    border-radius: 14px;
+    background: var(--paper-bg-strong);
+    backdrop-filter: var(--paper-blur);
+    -webkit-backdrop-filter: var(--paper-blur);
+    border: 1px solid var(--paper-border);
+    box-shadow: var(--paper-shadow-sm);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .tab-btn { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 12px; gap: 3px; height: 50px; }
   .tab-btn[aria-pressed=true] { box-shadow: inset 0 3px var(--accent); }
-  .editor-grid:not(.show-objects) .left-panel, .editor-grid:not(.show-canvas) :deep(.canvas-column),
-  .show-objects .right-panel, .show-canvas .right-panel, .inspector-tabs { display: none; }
-  .inspector { padding: 16px max(16px, (100vw - 560px) / 2); }
+  .editor-workspace:not(.show-assets) .left-panel,
+  .editor-workspace:not(.show-objects) .right-panel,
+  .editor-workspace:not(.show-canvas) :deep(.canvas-column),
+  .editor-workspace:not(.show-props) .mobile-props-panel { display: none; }
+  .inspector { padding: 14px max(14px, (100vw - 560px) / 2); }
 }
 @media (max-height: 500px) {
   .tab-btn { flex-direction: row; height: 34px; }

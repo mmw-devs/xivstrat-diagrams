@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   SCENE_VERSION,
+  effectiveLayer,
   parseScene,
+  renderObjectLocalSvg,
   renderSceneSvg,
   validateScene,
   type Scene,
@@ -221,4 +223,54 @@ test("素材库场地标点角色可通过校验，渲染图标，无图标时�
   });
   assert.match(withIcon, /<image href="https:\/\/example.test\/a.webp"[^>]*width="24"/);
   assert.match(renderSceneSvg(result.scene, 0), /data-id="wmA"><polygon/);
+});
+
+test("renderObjectLocalSvg 分离可旋转几何与正向标签，effectiveLayer 按默认层级排序", () => {
+  const scene = parseScene({
+    version: SCENE_VERSION,
+    arena: { width: 200, height: 200 },
+    objects: [
+      { id: "note", kind: "label", text: "说明" },
+      { id: "tank", kind: "actor", role: "tank", label: "MT" },
+      { id: "sector", kind: "shape", shape: "sector", radius: 40, angle: 90, label: "扇形" },
+      { id: "line", kind: "shape", shape: "line", length: 60, width: 10, arrow: true, label: "直线" },
+      { id: "circle", kind: "shape", shape: "circle", radius: 20, label: "圆" },
+    ],
+    keyframes: [
+      {
+        id: "k0",
+        atMs: 0,
+        states: {
+          note: { x: 10, y: 10 },
+          tank: { x: 20, y: 20 },
+          sector: { x: 50, y: 50 },
+          line: { x: 80, y: 80 },
+          circle: { x: 100, y: 100 },
+        },
+      },
+    ],
+  });
+
+  const [note, tank, sector, line, circle] = scene.objects;
+  assert.equal(effectiveLayer(sector!), 0);
+  assert.equal(effectiveLayer(tank!), 20);
+  assert.equal(effectiveLayer(note!), 30);
+
+  const sectorParts = renderObjectLocalSvg(sector!);
+  assert.match(sectorParts.rotatableSvg, /^<path d="M 0 0 /);
+  assert.match(sectorParts.uprightSvg, />扇形<\/text>/);
+  assert.doesNotMatch(sectorParts.rotatableSvg, /扇形/);
+
+  const lineParts = renderObjectLocalSvg(line!);
+  assert.match(lineParts.rotatableSvg, /<polygon /);
+  assert.match(lineParts.uprightSvg, />直线<\/text>/);
+
+  const circleParts = renderObjectLocalSvg(circle!);
+  assert.equal(circleParts.rotatableSvg, "");
+  assert.match(circleParts.uprightSvg, /<circle cx="0" cy="0" r="20"/);
+  assert.match(circleParts.uprightSvg, />圆<\/text>/);
+
+  const tankParts = renderObjectLocalSvg(tank!);
+  assert.equal(tankParts.rotatableSvg, "");
+  assert.match(tankParts.uprightSvg, /<circle cx="0" cy="0"/);
 });

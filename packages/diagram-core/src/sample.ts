@@ -1,4 +1,5 @@
 import type { Keyframe, Point, Scene, Transition } from "./schema.ts";
+import { applyEasing, travelRoute } from "./path.ts";
 
 /** 采样后的对象姿态。rotation 以正上方为 0、顺时针为正，单位是度。 */
 export interface Pose {
@@ -145,44 +146,83 @@ function sampleTransition(
   if (timeMs < startAt) return previous;
   if (timeMs >= endAt) return target;
 
-  const progress = (timeMs - startAt) / (endAt - startAt);
+  const rawProgress = (timeMs - startAt) / (endAt - startAt);
+  const eased = applyEasing(rawProgress, transition.easing);
   const route: Point[] =
     transition.mode === "via" && transition.via
       ? [[previous.x, previous.y], ...transition.via, [target.x, target.y]]
       : [[previous.x, previous.y], [target.x, target.y]];
-  const [x, y] = travel(route, progress);
-  const rotation = previous.rotation + (target.rotation - previous.rotation) * progress;
+  const curve = transition.mode === "via" ? (transition.curve ?? "polyline") : "polyline";
+  const [x, y] = travelRoute(route, eased, curve);
+  const rotation = previous.rotation + (target.rotation - previous.rotation) * eased;
   return { x, y, rotation, visible: previous.visible };
 }
 
-/** 沿折线按总长度比例匀速取点。总长度为 0 时停在终点。 */
-function travel(route: Point[], progress: number): Point {
-  const first = route[0] ?? [0, 0];
-  const last = route[route.length - 1] ?? first;
-  if (progress <= 0) return first;
-  if (progress >= 1) return last;
+export interface TrajectoryPoint {
+  timeMs: number;
+  x: number;
+  y: number;
+  rotation: number;
+  visible: boolean;
+}
 
-  const segmentLengths: number[] = [];
-  let total = 0;
-  for (let index = 1; index < route.length; index += 1) {
-    const [x0, y0] = route[index - 1]!;
-    const [x1, y1] = route[index]!;
-    const length = Math.hypot(x1 - x0, y1 - y0);
-    segmentLengths.push(length);
-    total += length;
-  }
-  if (total === 0) return last;
+export interface TrajectorySegment {
+  fromMs: number;
+  toMs: number;
+  points: TrajectoryPoint[];
+}
 
-  let remaining = total * progress;
-  for (let index = 0; index < segmentLengths.length; index += 1) {
-    const length = segmentLengths[index]!;
-    if (remaining <= length || index === segmentLengths.length - 1) {
-      const ratio = length === 0 ? 1 : Math.min(1, remaining / length);
-      const [x0, y0] = route[index]!;
-      const [x1, y1] = route[index + 1]!;
-      return [x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio];
+/**
+ * 按时间窗采样单个对象的运动轨迹分段，供 Canvas 尾迹与预览层复用核心采样语义。
+ * 仅输出 linear / via 且运动期间可见的片段；hold / cut 不产生连线。
+ */
+export function sampleObjectTrajectory(
+  scene: Scene,
+  objectId: string,
+  options: { fromMs?: number; toMs?: number; stepMs?: number } = {},
+): TrajectorySegment[] {
+  if (!scene.objects.some((object) => object.id === objectId)) return [];
+  const duration = getSceneDuration(scene);
+  const fromMs = Math.min(duration, Math.max(0, Number.isFinite(options.fromMs) ? options.fromMs! : 0));
+  const toMs = Math.min(duration, Math.max(0, Number.isFinite(options.toMs) ? options.toMs! : duration));
+  if (toMs <= fromMs) return [];
+  const stepMs = Math.max(10, Math.round(Number.isFinite(options.stepMs) ? options.stepMs! : 50));
+
+  const { keyframes, poses: resolved } = resolveKeyframes(scene);
+  const segments: TrajectorySegment[] = [];
+
+  for (let i = 0; i < keyframes.length - 1; i += 1) {
+    const prevFrame = keyframes[i]!;
+    const nextFrame = keyframes[i + 1]!;
+    if (!(objectId in nextFrame.states)) continue;
+    const transition: Transition = nextFrame.transitions?.[objectId] ?? { mode: "hold" };
+    if (transition.mode !== "linear" && transition.mode !== "via") continue;
+
+    const previous = resolved[i]![objectId] ?? DEFAULT_POSE;
+    if (!previous.visible) continue;
+    const target = resolved[i + 1]![objectId] ?? previous;
+
+    const startAt = transition.startAtMs ?? prevFrame.atMs;
+    const endAt = transition.endAtMs ?? nextFrame.atMs;
+    const winStart = Math.max(fromMs, startAt);
+    const winEnd = Math.min(toMs, endAt);
+    if (winEnd <= winStart) continue;
+
+    const points: TrajectoryPoint[] = [];
+    for (let t = winStart; t < winEnd; t += stepMs) {
+      const pose = sampleTransition(previous, target, transition, prevFrame.atMs, nextFrame.atMs, t);
+      points.push({ timeMs: t, x: pose.x, y: pose.y, rotation: pose.rotation, visible: pose.visible });
     }
-    remaining -= length;
+    const endPose = sampleTransition(previous, target, transition, prevFrame.atMs, nextFrame.atMs, winEnd);
+    points.push({
+      timeMs: winEnd,
+      x: endPose.x,
+      y: endPose.y,
+      rotation: endPose.rotation,
+      visible: previous.visible,
+    });
+    segments.push({ fromMs: winStart, toMs: winEnd, points });
   }
-  return last;
+
+  return segments;
 }

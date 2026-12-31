@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
-import type { Point } from "@xivstrat/diagram-core";
+import { buildRoutePolyline, type Point } from "@xivstrat/diagram-core";
 import { useEditorContext } from "../composables/editorContext";
 import { clamp, round1 } from "../composables/utils";
 import { MAX_WAYPOINTS, simplifyStroke } from "../pathGeometry";
 import { snapPoint, snapStroke } from "../gridSnap";
 
-const { path, scene, uiError, shouldSnap } = useEditorContext();
+const editor = useEditorContext();
+const { path, scene, uiError, shouldSnap } = editor;
 const arena = computed(() => scene.value!.arena);
 const layer = ref<HTMLElement>();
 const preview = shallowRef<{ via: Point[]; end: Point }>();
@@ -15,7 +16,9 @@ const end = computed(() => preview.value?.end ?? path.segment?.end);
 const points = computed(() => path.segment && end.value ? [path.segment.start, ...via.value, end.value] : []);
 const sameEnds = computed(() => path.segment && end.value &&
   path.segment.start[0] === end.value[0] && path.segment.start[1] === end.value[1]);
-const line = computed(() => points.value.map((point) => point.join(",")).join(" "));
+const line = computed(() =>
+  buildRoutePolyline(points.value, path.curve).map((point) => point.join(",")).join(" "),
+);
 
 interface Gesture {
   pointer: number;
@@ -154,7 +157,8 @@ watch(() => path.signature, () => {
 
 <template>
   <div v-if="path.segment && end" ref="layer" tabindex="-1" class="path-overlay" :class="{ drawing: path.tool === 'draw' }"
-    @pointerdown="begin" @pointermove="move" @pointerup="finish" @pointercancel="cancel" @lostpointercapture="cancel">
+    @pointerdown="begin" @pointermove="move" @pointerup="finish" @pointercancel="cancel" @lostpointercapture="cancel"
+    @contextmenu.prevent>
     <svg preserveAspectRatio="none" :viewBox="`0 0 ${arena.width} ${arena.height}`" aria-hidden="true" class="guides">
       <polyline :points="line" stroke="#261d19" stroke-width="6" stroke-opacity=".8" />
       <polyline :points="line" stroke="#ffe085" stroke-width="3" />

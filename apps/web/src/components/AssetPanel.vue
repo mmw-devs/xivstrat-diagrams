@@ -2,7 +2,6 @@
 import { ACTOR_ROLE_OPTIONS, resolveActorIconUrls } from "../assets";
 import { ASSET_MIME, type AssetDragPayload } from "../assetDrag";
 import { useEditorContext } from "../composables/editorContext";
-import PanelBox from "./PanelBox.vue";
 
 const emit = defineEmits<{ added: [] }>();
 const { addObjectAt, structureBusy } = useEditorContext();
@@ -17,6 +16,12 @@ interface AssetItem {
   key: string;
   label: string;
   glyph?: Glyph;
+}
+
+function shortAssetName(item: AssetItem): string {
+  if (item.key === "any") return "任意";
+  if (item.key.startsWith("waymark-")) return `标点 ${item.key.slice("waymark-".length).toUpperCase()}`;
+  return item.label;
 }
 
 const roleOrder = ["all", "any", "tank", "healer", "dps", "melee", "ranged", "magic", "ranged-magic"];
@@ -54,10 +59,8 @@ function onDragStart(item: AssetItem, event: DragEvent): void {
 </script>
 
 <template>
-  <PanelBox title="素材" class="asset-panel">
-    <template #actions>
-      <span class="muted asset-hint">拖到画布，或点击放到中间</span>
-    </template>
+  <div class="asset-panel">
+    <p class="muted asset-hint">拖到画布，或点击放到中间</p>
     <div v-for="group in categories" :key="group.title" class="asset-group">
       <h3>{{ group.title }}</h3>
       <div class="asset-grid">
@@ -105,16 +108,16 @@ function onDragStart(item: AssetItem, event: DragEvent): void {
           <svg v-else class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
             <text x="20" y="26" text-anchor="middle" font-size="28" font-family="Georgia, serif" font-weight="600" fill="#454155">T</text>
           </svg>
-          <span v-if="item.glyph || resolveActorIconUrls(item.key)?.[0]" class="asset-name">{{ item.key === 'any' ? '任意' : item.label }}</span>
+          <span v-if="item.glyph || resolveActorIconUrls(item.key)?.[0]" class="asset-name">{{ shortAssetName(item) }}</span>
         </button>
       </div>
     </div>
-  </PanelBox>
+  </div>
 </template>
 
 <style scoped>
-.asset-panel { border-bottom: 1px solid var(--border); padding: 12px 14px 16px; }
-.asset-hint { font-size: 11px; }
+.asset-panel { padding: 10px 12px 14px; }
+.asset-hint { font-size: 11px; margin-bottom: 8px; }
 .asset-group + .asset-group { margin-top: 10px; }
 .asset-group h3 { display: flex; gap: 8px; align-items: center; margin-bottom: 5px; font-size: 12px; color: var(--muted); font-weight: 500; }
 .asset-group h3::after { content: ""; height: 1px; background: var(--border); flex: 1; }

@@ -1,22 +1,34 @@
-import { computed, reactive, ref, watch, type Ref } from "vue";
-import { resolveKeyframePoses, type Point } from "@xivstrat/diagram-core";
+import { computed, reactive, watch } from "vue";
+import {
+  resolveKeyframePoses,
+  type Point,
+  type TransitionCurve,
+  type TransitionEasing,
+} from "@xivstrat/diagram-core";
 import { setObjectState, setTransition } from "@xivstrat/diagram-editor";
 import { MAX_WAYPOINTS, movementTransition } from "../pathGeometry";
+import type { CanvasModeState, PathTool } from "./useCanvasMode";
 import type { EditorSelection } from "./useEditorSelection";
 import type { SceneRoom } from "./useSceneRoom";
 import { clamp, round1 } from "./utils";
 
-export function usePathEditor(room: SceneRoom, selection: EditorSelection, previewing: Ref<boolean>) {
-  const editing = ref(false);
-  const tool = ref<"points" | "draw">("points");
-  const selected = ref(-1);
+export function usePathEditor(room: SceneRoom, selection: EditorSelection, canvasMode: CanvasModeState) {
+  const editing = canvasMode.hasActivePathSession;
+  const tool = computed<PathTool>({
+    get: () => canvasMode.activePathState.value?.tool ?? "points",
+    set: (next) => canvasMode.setPathTool(next),
+  });
+  const selected = computed<number>({
+    get: () => canvasMode.activePathState.value?.selectedWaypoint ?? -1,
+    set: (index) => canvasMode.setSelectedWaypoint(index),
+  });
   const { scene, uiError } = room;
   const { selectedObjectId, selectedKeyframeId, sortedKeyframes, activeTransition } = selection;
 
   const unavailable = computed(() => {
     if (!selectedObjectId.value) return "请先选择一个对象";
     if (sortedKeyframes.value.length < 2) return "请先在时间轴添加关键帧";
-    if (previewing.value) return "请先返回编辑";
+    if (canvasMode.isPreviewing.value) return "请先返回编辑";
     if (room.issues.value.length) return "请先处理草稿校验问题";
     if (room.structureBusy.value || (!room.localMode && !room.synced.value)) return "正在同步场景";
     return "";
@@ -45,6 +57,9 @@ export function usePathEditor(room: SceneRoom, selection: EditorSelection, previ
     };
   });
 
+  const curve = computed<TransitionCurve>(() => activeTransition.value?.curve ?? "polyline");
+  const easing = computed<TransitionEasing>(() => activeTransition.value?.easing ?? "linear");
+
   const previewStart = computed(() => {
     const mode = activeTransition.value?.mode;
     return editing.value || mode === "via" || mode === "linear" ? segment.value?.fromMs : undefined;
@@ -56,9 +71,7 @@ export function usePathEditor(room: SceneRoom, selection: EditorSelection, previ
   ]));
 
   function finish() {
-    editing.value = false;
-    selected.value = -1;
-    tool.value = "points";
+    canvasMode.exitPathEdit();
   }
 
   watch([selectedObjectId, selectedKeyframeId], finish, { flush: "sync" });
@@ -69,9 +82,7 @@ export function usePathEditor(room: SceneRoom, selection: EditorSelection, previ
     if (unavailable.value) return;
     if (selection.isFirstKeyframe.value) selection.selectKeyframe(sortedKeyframes.value[1].id);
     if (!segment.value) return;
-    tool.value = "points";
-    selected.value = -1;
-    editing.value = true;
+    if (!canvasMode.enterPathEdit("points")) return;
     uiError.value = "";
   }
 
@@ -129,5 +140,63 @@ export function usePathEditor(room: SceneRoom, selection: EditorSelection, previ
     if (commit(next)) selected.value = i;
   }
 
-  return reactive({ editing, tool, selected, segment, signature, previewStart, unavailable, begin, finish, commit, remove, nudge });
+  function setCurve(next: TransitionCurve): boolean {
+    const route = segment.value;
+    const doc = room.room.value?.doc;
+    const previous = activeTransition.value;
+    if (!editing.value || unavailable.value || !route || !doc || !route.via.length) return false;
+    const current = previous?.curve ?? "polyline";
+    if (current === next) return false;
+    const transition = movementTransition(route.via, previous);
+    if (next === "smooth") transition.curve = "smooth";
+    else delete transition.curve;
+    room.stopCapturing();
+    doc.transact(() => {
+      if (!selection.activeExplicitState.value) setObjectState(doc, route.frameId, route.id, {});
+      setTransition(doc, route.frameId, route.id, transition);
+    }, room.origin.value);
+    room.stopCapturing();
+    uiError.value = "";
+    return true;
+  }
+
+  function setEasing(next: TransitionEasing): boolean {
+    const route = segment.value;
+    const doc = room.room.value?.doc;
+    const previous = activeTransition.value;
+    if (!editing.value || unavailable.value || !route || !doc) return false;
+    if (!previous || (previous.mode !== "linear" && previous.mode !== "via")) return false;
+    const current = previous.easing ?? "linear";
+    if (current === next) return false;
+    const transition = movementTransition(route.via, previous);
+    if (next !== "linear") transition.easing = next;
+    else delete transition.easing;
+    room.stopCapturing();
+    doc.transact(() => {
+      if (!selection.activeExplicitState.value) setObjectState(doc, route.frameId, route.id, {});
+      setTransition(doc, route.frameId, route.id, transition);
+    }, room.origin.value);
+    room.stopCapturing();
+    uiError.value = "";
+    return true;
+  }
+
+  return reactive({
+    editing,
+    tool,
+    selected,
+    segment,
+    signature,
+    curve,
+    easing,
+    previewStart,
+    unavailable,
+    begin,
+    finish,
+    commit,
+    setCurve,
+    setEasing,
+    remove,
+    nudge,
+  });
 }

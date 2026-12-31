@@ -4,6 +4,8 @@ export {
   WAYMARK_ROLE_KEYS,
   SCENE_VERSION,
   TONES,
+  TRANSITION_CURVES,
+  TRANSITION_EASINGS,
   arenaSchema,
   keyframeSchema,
   objectSchema,
@@ -25,7 +27,16 @@ export {
   type Step,
   type Tone,
   type Transition,
+  type TransitionCurve,
+  type TransitionEasing,
 } from "./schema.ts";
+export {
+  applyEasing,
+  buildRoutePolyline,
+  sampleTransitionPolyline,
+  travelPolyline,
+  travelRoute,
+} from "./path.ts";
 export {
   SCENE_RULES,
   SceneValidationError,
@@ -41,14 +52,20 @@ export {
   findActiveStepIndex,
   getSceneDuration,
   resolveKeyframePoses,
+  sampleObjectTrajectory,
   sampleScene,
   type Pose,
   type SampledFrame,
+  type TrajectoryPoint,
+  type TrajectorySegment,
 } from "./sample.ts";
 export {
   TONE_STYLES,
+  effectiveLayer,
   renderFrameSvg,
+  renderObjectLocalSvg,
   renderSceneSvg,
+  type ObjectLocalSvg,
   type RenderOptions,
   type RenderResult,
 } from "./svg.ts";
