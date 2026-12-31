@@ -6,6 +6,7 @@ import UiIcon from "./UiIcon.vue";
 import TimelinePanel from "./TimelinePanel.vue";
 import PlayerPanel from "./PlayerPanel.vue";
 import PathOverlay from "./PathOverlay.vue";
+import { GRID_DIVISIONS, snapPoint } from "../gridSnap";
 import { MAX_WAYPOINTS } from "../pathGeometry";
 import { objectDisplay } from "../composables/editorLabels";
 import { ASSET_MIME } from "../assetDrag";
@@ -35,6 +36,8 @@ const {
   members,
   room,
   dragging,
+  snapEnabled,
+  shouldSnap,
   marqueeRect,
   previewOffset,
   canDrag,
@@ -48,6 +51,18 @@ const {
 const stageRef = ref<HTMLElement | null>(null);
 const assetDragOver = ref(false);
 const grid = ref(true);
+const routing = computed(() => !showPlayer.value && path.editing && !!path.segment);
+
+function toggleSnap() {
+  snapEnabled.value = !snapEnabled.value;
+  if (snapEnabled.value) grid.value = true;
+}
+
+function toggleGrid() {
+  grid.value = !grid.value;
+  if (!grid.value) snapEnabled.value = false;
+}
+
 const player = ref<InstanceType<typeof PlayerPanel>>();
 const stepBar = ref<HTMLElement>();
 
@@ -195,7 +210,8 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
   if (rect.width === 0 || rect.height === 0) return;
   const x = clamp(((event.clientX - rect.left) / rect.width) * current.arena.width, 0, current.arena.width);
   const y = clamp(((event.clientY - rect.top) / rect.height) * current.arena.height, 0, current.arena.height);
-  await addObjectAt(kind, x, y);
+  const [targetX, targetY] = shouldSnap(event) ? snapPoint([x, y], current.arena) : [x, y];
+  await addObjectAt(kind, targetX, targetY);
 }
 
 /** v-html 渲染的 SVG 不在 Vue 模板里，选中态通过给 <g data-id> 加类名同步。 */
@@ -232,54 +248,62 @@ watch(
 
 <template>
   <section class="canvas-column" :class="{ 'no-grid': !grid }">
-    <div v-if="!showPlayer && path.editing && path.segment" class="canvas-bar path-bar">
-      <span class="route-info" :title="selectedObject ? objectDisplay(selectedObject) : undefined">
-        <b v-if="selectedObject">{{ objectDisplay(selectedObject) }}</b>
-        <span>第 {{ path.segment.index }} → {{ path.segment.index + 1 }} 帧</span>
-      </span>
-      <div class="path-tools" role="group" aria-label="绘制方式">
-        <button class="btn flat small" :aria-pressed="path.tool === 'points'"
-          title="添加或拖动途经点" @click="path.tool = 'points'"><UiIcon name="route" :size="16" />加点</button>
-        <button class="btn flat small" :aria-pressed="path.tool === 'draw'"
-          title="按住重画整段路径" @click="path.tool = 'draw'; path.selected = -1"><UiIcon name="pencil" :size="15" />手绘</button>
-      </div>
-      <button class="btn small flat" title="删除选中的途经点（Delete）" :disabled="path.selected < 0" @click="path.remove()">删除点</button>
-      <button class="btn small flat" title="清空途经点并恢复直线移动" :disabled="!path.segment.via.length" @click="path.commit([])">清空</button>
-      <span class="spacer"></span>
-      <button class="btn small primary" title="结束路径编辑（Esc）" @click="path.finish"><UiIcon name="check" :size="15" />完成</button>
-    </div>
-    <div v-else class="canvas-bar">
-      <nav ref="stepBar" class="step-bar" aria-label="攻略步骤">
-        <button v-for="(step, index) in steps" :key="step.id" type="button" class="jump"
-          :aria-current="stepIndex === index ? 'step' : undefined"
-          :title="step.title + ' · ' + step.atMs + ' ms' + (showPlayer ? '' : ' · 跳到最近关键帧')" @click="jump(index)">
-          <b>{{ index + 1 }}</b><span>{{ step.title }}</span>
+    <div class="canvas-bar" :class="{ 'path-bar': routing }">
+      <template v-if="routing && path.segment">
+        <span class="route-info" :title="selectedObject ? objectDisplay(selectedObject) : undefined">
+          <b v-if="selectedObject">{{ objectDisplay(selectedObject) }}</b>
+          <span>第 {{ path.segment.index }} → {{ path.segment.index + 1 }} 帧</span>
+        </span>
+        <div class="path-tools" role="group" aria-label="绘制方式">
+          <button class="btn flat small" :aria-pressed="path.tool === 'points'"
+            title="添加或拖动途经点" @click="path.tool = 'points'"><UiIcon name="route" :size="16" />加点</button>
+          <button class="btn flat small" :aria-pressed="path.tool === 'draw'"
+            title="按住重画整段路径" @click="path.tool = 'draw'; path.selected = -1"><UiIcon name="pencil" :size="15" />手绘</button>
+        </div>
+        <button class="btn small flat" title="删除选中的途经点（Delete）" :disabled="path.selected < 0" @click="path.remove()">删除点</button>
+        <button class="btn small flat" title="清空途经点并恢复直线移动" :disabled="!path.segment.via.length" @click="path.commit([])">清空</button>
+        <span class="spacer"></span>
+      </template>
+      <template v-else>
+        <nav ref="stepBar" class="step-bar" aria-label="攻略步骤">
+          <button v-for="(step, index) in steps" :key="step.id" type="button" class="jump"
+            :aria-current="stepIndex === index ? 'step' : undefined"
+            :title="step.title + ' · ' + step.atMs + ' ms' + (showPlayer ? '' : ' · 跳到最近关键帧')" @click="jump(index)">
+            <b>{{ index + 1 }}</b><span>{{ step.title }}</span>
+          </button>
+          <button v-if="!showPlayer" class="btn flat icon" title="添加步骤" aria-label="添加步骤" :disabled="structureBusy" @click="addNewStep(); emit('steps')">
+            <UiIcon name="plus" />
+          </button>
+        </nav>
+        <span class="spacer"></span>
+        <button v-if="showPlayer" class="btn small primary" @click="showPlayer = false">返回编辑</button>
+        <button v-else class="btn small path-entry" :disabled="!!path.unavailable || dragging"
+          :title="path.unavailable || '绘制选中对象在两帧之间的移动路径'" @click="path.begin">
+          <UiIcon name="route" :size="16" />绘制路径
         </button>
-        <button v-if="!showPlayer" class="btn flat icon" title="添加步骤" aria-label="添加步骤" :disabled="structureBusy" @click="addNewStep(); emit('steps')">
-          <UiIcon name="plus" />
+      </template>
+      <button v-if="!showPlayer" class="btn small snap-toggle" aria-label="网格吸附" :aria-pressed="snapEnabled"
+        :title="snapEnabled ? '已开启网格吸附，按住 Alt 可自由移动' : '吸附到最近的网格交点'" @click="toggleSnap">
+        <UiIcon name="magnet" :size="16" />吸附
+      </button>
+      <button v-if="routing" class="btn small primary" title="结束路径编辑（Esc）" @click="path.finish"><UiIcon name="check" :size="15" />完成</button>
+      <template v-else>
+        <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线" aria-label="辅助线" @click="toggleGrid">
+          <UiIcon name="grid" :size="17" />
         </button>
-      </nav>
-      <span class="spacer"></span>
-      <button v-if="showPlayer" class="btn small primary" @click="showPlayer = false">返回编辑</button>
-      <button v-else class="btn small path-entry" :disabled="!!path.unavailable || dragging"
-        :title="path.unavailable || '绘制选中对象在两帧之间的移动路径'" @click="path.begin">
-        <UiIcon name="route" :size="16" />绘制路径
-      </button>
-      <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线" aria-label="辅助线" @click="grid = !grid">
-        <UiIcon name="grid" :size="17" />
-      </button>
-      <button class="btn flat icon focus-btn" :aria-pressed="focused" title="切换专注模式" aria-label="专注模式" @click="emit('focusMode')">
-        <UiIcon :name="focused ? 'shrink' : 'expand'" />
-      </button>
+        <button class="btn flat icon focus-btn" :aria-pressed="focused" title="切换专注模式" aria-label="专注模式" @click="emit('focusMode')">
+          <UiIcon :name="focused ? 'shrink' : 'expand'" />
+        </button>
+      </template>
     </div>
     <PlayerPanel v-if="showPlayer" ref="player" :scene="scene" :initial-time-ms="previewStart" :show-steps="false" />
     <template v-else>
       <div class="stage-area" :class="{ routing: path.editing }">
-        <div class="stage-host" :style="{ '--arena-ratio': arenaRatio }">
+        <div class="stage-host" :style="{ '--arena-ratio': arenaRatio, '--grid-divisions': GRID_DIVISIONS }">
           <div
             ref="stageRef"
             class="stage-wrap editor-stage"
-            :class="{ dragging, routing: path.editing, 'no-drag': !canDrag, 'asset-over': assetDragOver }"
+            :class="{ dragging, 'snap-grid': snapEnabled, routing: path.editing, 'no-drag': !canDrag, 'asset-over': assetDragOver }"
             v-html="canvasSvg"
             @dragover.prevent="onAssetDragOver"
             @dragleave="assetDragOver = false"
@@ -360,6 +384,7 @@ watch(
         <span v-else-if="sameFrameEditors.length">{{ sameFrameEditors.length }} 位协作者在同一帧</span>
         <template v-else>
           <span v-if="selectedObject && sortedKeyframes.length < 2">添加关键帧后可绘制路径</span>
+          <span v-else-if="snapEnabled" class="gesture">吸附到网格交点 · 按住 Alt 自由移动</span>
           <span v-else class="gesture">拖动对象调整站位 · Shift 多选</span>
           <span class="mobile-status">{{ localMode ? (localStored ? '本标签页暂存' : '无法暂存，请导出') : (synced ? '已连接' : '正在重连') }}</span>
         </template>
@@ -401,6 +426,8 @@ watch(
 .editor-stage.asset-over { outline: 3px dashed var(--accent); outline-offset: 2px; }
 .stage-area.routing { margin: 16px 18px 11px; overflow: visible; }
 .editor-stage.routing :deep(g[data-id]:not(.is-selected)) { opacity: .55; }
+.snap-toggle { color: var(--muted); background: transparent; }
+.snap-toggle[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
 .path-entry { color: var(--accent-strong); border-color: var(--accent-border); }
 .path-bar { height: 47px; gap: 6px; }
 .route-info { display: flex; gap: 8px; align-items: center; white-space: nowrap; font-size: 12px; color: var(--muted); margin-right: 8px; min-width: 0; }
@@ -413,13 +440,13 @@ watch(
 .point-count select { position: absolute; inset: -6px 0; width: 100%; height: calc(100% + 12px); opacity: 0; cursor: pointer; }
 .point-count:focus-within { outline: 2px solid var(--accent); }
 .path-status .mono { color: var(--accent-strong); white-space: nowrap; }
-@container (max-width: 510px) {
+@container (max-width: 570px) {
   .route-info { display: none; }
   .path-bar { gap: 2px; }
   .path-bar .btn { padding: 4px 6px; gap: 4px; }
   .path-status { margin: 7px 10px; font-size: 11px; }
 }
-@container (max-width: 330px) {
+@container (max-width: 380px) {
   .path-bar .btn :deep(svg) { display: none; }
   .path-bar .btn { padding: 4px; }
 }
