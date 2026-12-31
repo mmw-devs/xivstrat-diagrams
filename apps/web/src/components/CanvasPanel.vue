@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
-import { findActiveStepIndex } from "@xivstrat/diagram-core";
+import { computed, ref } from "vue";
 import { useEditorContext } from "../composables/editorContext";
 import { GRID_DIVISIONS, snapPoint } from "../gridSnap";
 import { ASSET_MIME } from "../assetDrag";
@@ -12,22 +11,15 @@ import RemotePresenceLayer from "./RemotePresenceLayer.vue";
 import SceneStage from "./SceneStage.vue";
 import TransformOverlay from "./TransformOverlay.vue";
 import TimelinePanel from "./TimelinePanel.vue";
-import PlayerPanel from "./PlayerPanel.vue";
 import PathOverlay from "./PathOverlay.vue";
 
 defineProps<{ focused: boolean }>();
-const emit = defineEmits<{ focusMode: []; steps: []; keyframes: [] }>();
+const emit = defineEmits<{ focusMode: [] }>();
 
 const editor = useEditorContext();
 const {
   scene,
-  frame,
-  previewing: showPlayer,
-  steps,
-  sortedKeyframes,
-  selectKeyframe,
   selectedKeyframeId,
-  selectedKeyframe,
   selectedObjectIds,
   selectedObjectId,
   path,
@@ -35,6 +27,7 @@ const {
   room,
   dragging,
   viewport,
+  playback,
   snapEnabled,
   shouldSnap,
   marqueeRect,
@@ -50,9 +43,43 @@ const stageAreaRef = ref<HTMLElement | null>(null);
 const stageRef = ref<HTMLElement | null>(null);
 const assetDragOver = ref(false);
 const grid = ref(true);
-// 策略 A：编辑器默认只显示选中对象的运动尾迹，避免遮挡视线。
+// 策略 A：编辑器默认只显示选中对象的运动尾迹，播放中自动切为全员短拖尾。
 const trailMode = ref<TrailMode>("selected");
-const routing = computed(() => !showPlayer.value && path.editing && !!path.segment);
+
+const isOnKeyframe = computed(() => !playback.playing.value && !playback.isBetweenKeyframes.value);
+const canInteract = computed(() => !playback.playing.value);
+const routing = computed(() => isOnKeyframe.value && path.editing && !!path.segment);
+
+const effectiveTrailMode = computed<TrailMode>(() => {
+  if (routing.value) return "off";
+  if (playback.playing.value && trailMode.value === "selected") return "active";
+  return trailMode.value;
+});
+
+function cycleTrailMode(): void {
+  if (trailMode.value === "selected") trailMode.value = "all";
+  else if (trailMode.value === "all") trailMode.value = "off";
+  else trailMode.value = "selected";
+}
+
+function toggleSnap(): void {
+  snapEnabled.value = !snapEnabled.value;
+  if (snapEnabled.value) grid.value = true;
+}
+
+function toggleGrid(): void {
+  grid.value = !grid.value;
+  if (!grid.value) snapEnabled.value = false;
+}
+
+const selfClientId = computed(() => room.value?.doc.clientID ?? -1);
+
+/** 场地宽高比，用来在编辑区可用空间内等比缩放画布。 */
+const arenaRatio = computed(() => {
+  const arena = scene.value?.arena;
+  if (!arena || arena.width <= 0 || arena.height <= 0) return 1;
+  return arena.width / arena.height;
+});
 
 const stageHostStyle = computed(() => ({
   "--arena-ratio": arenaRatio.value,
@@ -80,11 +107,15 @@ function onStageWheel(event: WheelEvent): void {
 }
 
 function onPanPointerDownCapture(event: PointerEvent): void {
+  if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+    document.activeElement.blur();
+  }
   const isMiddle = event.button === 1;
   const isSpacePan = event.button === 0 && viewport.spaceHeld.value;
   if (!isMiddle && !isSpacePan) return;
   const area = stageAreaRef.value;
   if (!area) return;
+  if (isSpacePan) viewport.markSpacePanned();
   panSession = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
   viewport.panning.value = true;
   area.setPointerCapture(event.pointerId);
@@ -109,58 +140,10 @@ function onPanPointerUp(event: PointerEvent): void {
   viewport.panning.value = false;
 }
 
-function cycleTrailMode(): void {
-  if (trailMode.value === "selected") trailMode.value = "all";
-  else if (trailMode.value === "all") trailMode.value = "off";
-  else trailMode.value = "selected";
-}
-
-function toggleSnap() {
-  snapEnabled.value = !snapEnabled.value;
-  if (snapEnabled.value) grid.value = true;
-}
-
-function toggleGrid() {
-  grid.value = !grid.value;
-  if (!grid.value) snapEnabled.value = false;
-}
-
-const player = ref<InstanceType<typeof PlayerPanel>>();
-
-const stepIndex = computed(() => showPlayer.value
-  ? player.value?.activeStepIndex ?? -1
-  : scene.value ? findActiveStepIndex(scene.value, selectedKeyframe.value?.atMs ?? 0) : -1);
-
-function jump(index: number) {
-  if (showPlayer.value) return player.value?.jumpToStep(index);
-  const target = steps.value[index].atMs;
-  const closest = sortedKeyframes.value.reduce((best, item) =>
-    Math.abs(item.atMs - target) < Math.abs(best.atMs - target) ? item : best);
-  selectKeyframe(closest.id);
-}
-
-const previewStart = ref(0);
-async function preview() {
-  previewStart.value = path.previewStart ?? selectedKeyframe.value?.atMs ?? 0;
-  showPlayer.value = true;
-  await nextTick();
-  player.value?.focus();
-  player.value?.togglePlay();
-}
-
-const selfClientId = computed(() => room.value?.doc.clientID ?? -1);
-
-/** 场地宽高比，用来在编辑区可用空间内等比缩放画布。 */
-const arenaRatio = computed(() => {
-  const arena = scene.value?.arena;
-  if (!arena || arena.width <= 0 || arena.height <= 0) return 1;
-  return arena.width / arena.height;
-});
-
 /** 与本地停在同一个关键帧的编辑者，才渲染他们的光标和选中框。 */
 const sameFrameEditors = computed(() => {
   const current = selectedKeyframeId.value;
-  if (!current) return [];
+  if (!current || !isOnKeyframe.value) return [];
   return members.value.filter(
     (member) =>
       member.clientId !== selfClientId.value &&
@@ -170,17 +153,18 @@ const sameFrameEditors = computed(() => {
 });
 
 function onAssetDragOver(event: DragEvent): void {
-  if (!event.dataTransfer?.types.includes(ASSET_MIME)) return;
+  if (!canInteract.value || !event.dataTransfer?.types.includes(ASSET_MIME)) return;
   event.dataTransfer.dropEffect = "copy";
   assetDragOver.value = true;
 }
 
 async function onAssetDrop(event: DragEvent): Promise<void> {
   assetDragOver.value = false;
+  if (!canInteract.value) return;
   const raw = event.dataTransfer?.getData(ASSET_MIME);
   const current = scene.value;
   const stage = stageRef.value;
-  if (!raw || !current || !stage || showPlayer.value) return;
+  if (!raw || !current || !stage) return;
   let kind = "";
   try {
     kind = String((JSON.parse(raw) as { kind?: unknown }).kind ?? "");
@@ -202,80 +186,77 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
     <CanvasToolbar
       :focused="focused"
       :grid="grid"
-      :step-index="stepIndex"
       :routing="routing"
       :trail-mode="trailMode"
+      :effective-trail-mode="effectiveTrailMode"
+      :editable="isOnKeyframe"
       @focus-mode="emit('focusMode')"
       @toggle-grid="toggleGrid"
       @toggle-snap="toggleSnap"
       @cycle-trail="cycleTrailMode"
-      @steps="emit('steps')"
-      @jump="jump"
     />
-    <PlayerPanel v-if="showPlayer" ref="player" :scene="scene" :initial-time-ms="previewStart" :show-steps="false" />
-    <template v-else>
-      <div
-        ref="stageAreaRef"
-        class="stage-area"
-        :class="{ routing: path.editing, 'space-pan': viewport.spaceHeld.value, panning: viewport.panning.value }"
-        @wheel="onStageWheel"
-        @pointerdown.capture="onPanPointerDownCapture"
-        @pointermove="onPanPointerMove"
-        @pointerup="onPanPointerUp"
-        @pointercancel="onPanPointerUp"
-        @lostpointercapture="onPanPointerUp"
-      >
-        <div class="stage-host" :style="stageHostStyle">
-          <div
-            ref="stageRef"
-            class="editor-stage"
-            :class="{ dragging, routing: path.editing, 'no-drag': !canDrag, 'asset-over': assetDragOver }"
-            @dragover.prevent="onAssetDragOver"
-            @dragleave="assetDragOver = false"
-            @drop.prevent="onAssetDrop"
-            @pointerdown="onCanvasPointerDown"
-            @pointermove="onCanvasPointerMove"
-            @pointerup="onCanvasPointerUp"
-            @pointercancel="onCanvasPointerUp"
-            @lostpointercapture="onCanvasPointerUp"
-            @pointerleave="onCanvasPointerLeave"
-          >
-            <SceneStage
-              v-if="scene && frame"
-              :scene="scene"
-              :frame="frame"
-              :time-ms="selectedKeyframe?.atMs ?? 0"
-              :show-grid="grid"
-              :show-snap-grid="snapEnabled"
-              :grid-divisions="GRID_DIVISIONS"
-              :trail-mode="path.editing ? 'off' : trailMode"
-              :selected-ids="selectedObjectIds"
-              :primary-selected-id="selectedObjectId"
-              :zoom="viewport.zoom.value"
-            />
-          </div>
-          <RemotePresenceLayer
-            :stage-element="stageRef"
-            :show-player="showPlayer"
-            :same-frame-editors="sameFrameEditors"
+    <div
+      ref="stageAreaRef"
+      class="stage-area"
+      :class="{ routing, 'space-pan': viewport.spaceHeld.value, panning: viewport.panning.value }"
+      @wheel="onStageWheel"
+      @pointerdown.capture="onPanPointerDownCapture"
+      @pointermove="onPanPointerMove"
+      @pointerup="onPanPointerUp"
+      @pointercancel="onPanPointerUp"
+      @lostpointercapture="onPanPointerUp"
+    >
+      <div class="stage-host" :style="stageHostStyle">
+        <div
+          ref="stageRef"
+          class="editor-stage"
+          :class="{ dragging, routing, playing: playback.playing.value, 'no-drag': !canDrag && !playback.playing.value, 'asset-over': assetDragOver }"
+          @dragover.prevent="onAssetDragOver"
+          @dragleave="assetDragOver = false"
+          @drop.prevent="onAssetDrop"
+          @pointerdown="onCanvasPointerDown"
+          @pointermove="onCanvasPointerMove"
+          @pointerup="onCanvasPointerUp"
+          @pointercancel="onCanvasPointerUp"
+          @lostpointercapture="onCanvasPointerUp"
+          @pointerleave="onCanvasPointerLeave"
+        >
+          <SceneStage
+            v-if="scene && playback.displayFrame.value"
+            :scene="scene"
+            :frame="playback.displayFrame.value"
+            :time-ms="playback.displayTimeMs.value"
+            :show-grid="grid"
+            :show-snap-grid="snapEnabled && canInteract"
+            :grid-divisions="GRID_DIVISIONS"
+            :trail-mode="effectiveTrailMode"
+            :selected-ids="canInteract ? selectedObjectIds : []"
+            :primary-selected-id="canInteract ? selectedObjectId : ''"
+            :zoom="viewport.zoom.value"
           />
-          <TransformOverlay v-if="!path.editing" />
-          <PathOverlay v-if="path.editing" />
-          <div
-            v-if="marqueeRect"
-            class="marquee"
-            :style="{
-              left: marqueeRect.leftPct + '%',
-              top: marqueeRect.topPct + '%',
-              width: marqueeRect.widthPct + '%',
-              height: marqueeRect.heightPct + '%',
-            }"
-          ></div>
         </div>
+        <RemotePresenceLayer
+          v-if="isOnKeyframe"
+          :stage-element="stageRef"
+          :show-player="false"
+          :same-frame-editors="sameFrameEditors"
+        />
+        <TransformOverlay v-if="isOnKeyframe && !routing" />
+        <PathOverlay v-if="routing" />
+        <div
+          v-if="marqueeRect"
+          class="marquee"
+          :style="{
+            left: marqueeRect.leftPct + '%',
+            top: marqueeRect.topPct + '%',
+            width: marqueeRect.widthPct + '%',
+            height: marqueeRect.heightPct + '%',
+          }"
+        ></div>
       </div>
-      <CanvasStatusBar :same-frame-editor-count="sameFrameEditors.length" />
-      <TimelinePanel @preview="preview" @keyframes="emit('keyframes')" />
-    </template>
+    </div>
+    <CanvasStatusBar :same-frame-editor-count="sameFrameEditors.length" />
+    <TimelinePanel />
   </section>
 </template>
 
@@ -287,6 +268,7 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
 .stage-host { position: relative; width: min(100cqw, calc(100cqh * var(--arena-ratio))); aspect-ratio: var(--arena-ratio); max-width: 100%; max-height: 100%; flex: 0 0 auto; transform-origin: center center; }
 .editor-stage { position: relative; width: 100%; height: 100%; cursor: crosshair; touch-action: none; user-select: none; }
 .editor-stage :deep(g[data-id]) { cursor: grab; }
+.editor-stage.playing :deep(g[data-id]) { cursor: pointer; }
 .editor-stage :deep(g.is-selected) { filter: drop-shadow(0 0 1.3px white) drop-shadow(0 0 5px #81aaff); }
 .editor-stage :deep(g.is-primary) { filter: drop-shadow(0 0 3px #1d4ed8) drop-shadow(0 0 7px rgba(29, 78, 216, 0.85)); }
 .editor-stage.dragging, .editor-stage.dragging :deep(g) { cursor: grabbing; }

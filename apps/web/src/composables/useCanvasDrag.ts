@@ -1,8 +1,11 @@
 import { computed, onBeforeUnmount, ref } from "vue";
+import type { SceneState } from "@xivstrat/diagram-core";
 import { setObjectState } from "@xivstrat/diagram-editor";
 import type { SceneRoom } from "./useSceneRoom";
 import type { EditorSelection } from "./useEditorSelection";
 import type { CanvasModeState } from "./useCanvasMode";
+import type { TimelinePlaybackState } from "./useTimelinePlayback";
+import type { KeyframeActions } from "./useKeyframeActions";
 import { clamp, round1 } from "./utils";
 import { moveOffset, type DragItem } from "../gridSnap";
 
@@ -15,7 +18,13 @@ interface MarqueeRect {
 
 type DragMode = "move" | "marquee" | null;
 
-export function useCanvasDrag(room: SceneRoom, selection: EditorSelection, canvasMode: CanvasModeState) {
+export function useCanvasDrag(
+  room: SceneRoom,
+  selection: EditorSelection,
+  canvasMode: CanvasModeState,
+  playback: TimelinePlaybackState,
+  ensureEditableKeyframeForEdit: KeyframeActions["ensureEditableKeyframeForEdit"],
+) {
   const dragging = canvasMode.isDragging;
   const snapEnabled = ref(false);
   const shouldSnap = (event: MouseEvent) => snapEnabled.value && !event.altKey;
@@ -77,7 +86,11 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection, canva
   onBeforeUnmount(() => window.clearTimeout(cursorTimer));
 
   const canDrag = computed(
-    () => !!selection.selectedKeyframe.value && (room.localMode || room.synced.value) && !room.structureBusy.value,
+    () =>
+      !!selection.selectedKeyframe.value &&
+      (room.localMode || room.synced.value) &&
+      !room.structureBusy.value &&
+      !playback.playing.value,
   );
 
   function svgRect(): DOMRect | null {
@@ -149,7 +162,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection, canva
     const maxX = Math.max(marqueeStart.x, marqueeCurrent.x);
     const minY = Math.min(marqueeStart.y, marqueeCurrent.y);
     const maxY = Math.max(marqueeStart.y, marqueeCurrent.y);
-    const frame = selection.frame.value;
+    const frame = playback.displayFrame.value;
     if (!frame) return [];
     return selection.objects.value
       .filter((object) => {
@@ -165,20 +178,23 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection, canva
     const keyframe = selection.selectedKeyframe.value;
     if (!current || !connection || !keyframe) return;
     if (round1(moveDelta.x) === 0 && round1(moveDelta.y) === 0) return;
+    const overrides: Record<string, Partial<SceneState>> = {};
+    for (const item of moveItems) {
+      overrides[item.id] = {
+        x: round1(clamp(item.startX + moveDelta.x, 0, current.arena.width)),
+        y: round1(clamp(item.startY + moveDelta.y, 0, current.arena.height)),
+      };
+    }
+    if (playback.isBetweenKeyframes.value) {
+      void ensureEditableKeyframeForEdit({ initialStateOverrides: overrides });
+      return;
+    }
     const doc = connection.doc;
     room.stopCapturing();
     doc.transact(
       () => {
-        for (const item of moveItems) {
-          const x = round1(clamp(item.startX + moveDelta.x, 0, current.arena.width));
-          const y = round1(clamp(item.startY + moveDelta.y, 0, current.arena.height));
-          setObjectState(
-            doc,
-            keyframe.id,
-            item.id,
-            { x, y },
-            { origin: room.origin.value },
-          );
+        for (const [id, patch] of Object.entries(overrides)) {
+          setObjectState(doc, keyframe.id, id, patch, { origin: room.origin.value });
         }
       },
       room.origin.value,
@@ -189,6 +205,9 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection, canva
 
   function onCanvasPointerDown(event: PointerEvent): void {
     if (event.button !== 0 || mode || !event.isPrimary) return;
+    if (playback.playing.value) {
+      playback.pause();
+    }
     if (!canDrag.value || !canvasMode.isIdle.value) return;
     const point = pointerToArena(event);
     if (!point) return;
@@ -212,7 +231,7 @@ export function useCanvasDrag(room: SceneRoom, selection: EditorSelection, canva
       } else if (!selection.selectedObjectIds.value.includes(hitId)) {
         selection.selectObject(hitId);
       }
-      const frame = selection.frame.value;
+      const frame = playback.displayFrame.value;
       moveItems = selection.selectedObjectIds.value
         .map((id) => {
           const pose = frame?.poses[id];

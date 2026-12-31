@@ -19,6 +19,7 @@ export function useCanvasViewport() {
   const panX = ref(0);
   const panY = ref(0);
   const spaceHeld = ref(false);
+  const pannedDuringSpace = ref(false);
   const panning = ref(false);
 
   const zoomPercent = computed(() => Math.round(zoom.value * 100));
@@ -62,6 +63,9 @@ export function useCanvasViewport() {
 
   function panBy(dx: number, dy: number): void {
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    if (spaceHeld.value && (dx !== 0 || dy !== 0)) {
+      pannedDuringSpace.value = true;
+    }
     panX.value += dx;
     panY.value += dy;
     clampPan(zoom.value);
@@ -75,6 +79,11 @@ export function useCanvasViewport() {
 
   function setSpaceHeld(held: boolean): void {
     spaceHeld.value = held;
+    if (held) pannedDuringSpace.value = false;
+  }
+
+  function markSpacePanned(): void {
+    pannedDuringSpace.value = true;
   }
 
   return {
@@ -83,6 +92,7 @@ export function useCanvasViewport() {
     panX,
     panY,
     spaceHeld,
+    pannedDuringSpace,
     panning,
     isDefault,
     setZoom,
@@ -92,6 +102,7 @@ export function useCanvasViewport() {
     panBy,
     resetViewport,
     setSpaceHeld,
+    markSpacePanned,
   };
 }
 

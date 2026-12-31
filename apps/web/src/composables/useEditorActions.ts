@@ -8,6 +8,7 @@ import {
 import { applyStructure, type StructureOp } from "../api";
 import type { SceneRoom } from "./useSceneRoom";
 import type { EditorSelection } from "./useEditorSelection";
+import type { TimelinePlaybackState } from "./useTimelinePlayback";
 import type { EditorActionDeps, PendingDelete } from "./editorActionShared";
 import { useObjectActions } from "./useObjectActions";
 import { useKeyframeActions } from "./useKeyframeActions";
@@ -15,7 +16,12 @@ import { useStepActions } from "./useStepActions";
 
 export type { PendingDelete } from "./editorActionShared";
 
-export function useEditorActions(id: string, room: SceneRoom, selection: EditorSelection) {
+export function useEditorActions(
+  id: string,
+  room: SceneRoom,
+  selection: EditorSelection,
+  playback: TimelinePlaybackState,
+) {
   const { scene, uiError, room: connection, editToken, origin } = room;
   const { selectedKeyframe } = selection;
   const pendingDelete = ref<PendingDelete | null>(null);
@@ -109,13 +115,14 @@ export function useEditorActions(id: string, room: SceneRoom, selection: EditorS
   const deps: EditorActionDeps = {
     room,
     selection,
+    playback,
     pendingDelete,
     commitStructure,
     requireDoc,
   };
 
-  const objectActions = useObjectActions(deps);
   const keyframeActions = useKeyframeActions(deps);
+  const objectActions = useObjectActions(deps, keyframeActions.ensureEditableKeyframeForEdit);
   const stepActions = useStepActions(deps);
 
   async function confirmDelete(): Promise<void> {

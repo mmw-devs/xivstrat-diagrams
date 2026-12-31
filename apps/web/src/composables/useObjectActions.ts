@@ -17,6 +17,7 @@ import {
   updateObject,
 } from "@xivstrat/diagram-editor";
 import type { EditorActionDeps } from "./editorActionShared";
+import type { KeyframeActions } from "./useKeyframeActions";
 import { movementTransition } from "../pathGeometry";
 import { objectDisplay } from "./editorLabels";
 import { clamp, round1 } from "./utils";
@@ -29,8 +30,11 @@ export type ShapeNumberField =
   | "length"
   | "width";
 
-export function useObjectActions(deps: EditorActionDeps) {
-  const { room, selection, pendingDelete, commitStructure, requireDoc } = deps;
+export function useObjectActions(
+  deps: EditorActionDeps,
+  ensureEditableKeyframeForEdit: KeyframeActions["ensureEditableKeyframeForEdit"],
+) {
+  const { room, selection, playback, pendingDelete, commitStructure, requireDoc } = deps;
   const { scene, uiError, structureBusy, origin, showStructureError } = room;
   const {
     selectedKeyframe,
@@ -89,19 +93,22 @@ export function useObjectActions(deps: EditorActionDeps) {
     y?: number,
     options: { label?: string; tone?: Tone } = {},
   ): Promise<boolean> {
-    const current = scene.value;
-    const keyframe = selectedKeyframe.value;
-    if (!current || !keyframe || structureBusy.value) return false;
-    if (current.objects.length >= 200) {
+    if (structureBusy.value) return false;
+    const before = scene.value;
+    if (!before) return false;
+    if (before.objects.length >= 200) {
       uiError.value = "对象数量已经达到上限 200";
       return false;
     }
+    const target = await ensureEditableKeyframeForEdit();
+    if (!target) return false;
+    const current = target.scene;
     const object = buildObjectForKind(kind, options);
     const pose: SceneState = {
       x: round1(clamp(x ?? current.arena.width / 2, 0, current.arena.width)),
       y: round1(clamp(y ?? current.arena.height / 2, 0, current.arena.height)),
     };
-    const plan = planAddObject(current, object, pose, { keyframeId: keyframe.id });
+    const plan = planAddObject(current, object, pose, { keyframeId: target.keyframeId });
     if (!plan.ok) {
       uiError.value = `不能新增对象：${plan.issues[0]?.message ?? "场景未通过校验"}`;
       return false;
@@ -112,7 +119,7 @@ export function useObjectActions(deps: EditorActionDeps) {
         type: "add-object",
         object,
         pose,
-        keyframeId: keyframe.id,
+        keyframeId: target.keyframeId,
       });
       uiError.value = "";
       selectObject(object.id);
@@ -306,15 +313,26 @@ export function useObjectActions(deps: EditorActionDeps) {
   }
 
   // ---------- 姿态与过渡 ----------
-  function setPoseX(raw: string): string | null {
+  function applyPosePatch(objectId: string, patch: Partial<SceneState>): void {
+    if (playback.playing.value) playback.pause();
+    if (playback.isBetweenKeyframes.value) {
+      void ensureEditableKeyframeForEdit({ initialStateOverrides: { [objectId]: patch } });
+      return;
+    }
     const data = requireDoc();
+    if (!data) return;
+    setObjectState(data.doc, data.keyframeId, objectId, patch, { origin: origin.value });
+  }
+
+  function setPoseX(raw: string): string | null {
     const current = scene.value;
     const objectId = selectedObjectId.value;
-    if (!data || !current || !objectId) return null;
+    if (!current || !objectId) return null;
     const value = Number(raw);
-    if (!Number.isFinite(value)) return String(activePose.value?.x ?? 0);
+    const fallback = playback.displayFrame.value?.poses[objectId]?.x ?? activePose.value?.x ?? 0;
+    if (!Number.isFinite(value)) return String(fallback);
     const x = round1(clamp(value, 0, current.arena.width));
-    setObjectState(data.doc, data.keyframeId, objectId, { x }, { origin: origin.value });
+    applyPosePatch(objectId, { x });
     return String(x);
   }
 
@@ -325,14 +343,14 @@ export function useObjectActions(deps: EditorActionDeps) {
   }
 
   function setPoseY(raw: string): string | null {
-    const data = requireDoc();
     const current = scene.value;
     const objectId = selectedObjectId.value;
-    if (!data || !current || !objectId) return null;
+    if (!current || !objectId) return null;
     const value = Number(raw);
-    if (!Number.isFinite(value)) return String(activePose.value?.y ?? 0);
+    const fallback = playback.displayFrame.value?.poses[objectId]?.y ?? activePose.value?.y ?? 0;
+    if (!Number.isFinite(value)) return String(fallback);
     const y = round1(clamp(value, 0, current.arena.height));
-    setObjectState(data.doc, data.keyframeId, objectId, { y }, { origin: origin.value });
+    applyPosePatch(objectId, { y });
     return String(y);
   }
 
@@ -343,13 +361,13 @@ export function useObjectActions(deps: EditorActionDeps) {
   }
 
   function setPoseRotation(raw: string): string | null {
-    const data = requireDoc();
     const objectId = selectedObjectId.value;
-    if (!data || !objectId) return null;
+    if (!objectId) return null;
     const value = Number(raw);
-    if (!Number.isFinite(value)) return String(activePose.value?.rotation ?? 0);
+    const fallback = playback.displayFrame.value?.poses[objectId]?.rotation ?? activePose.value?.rotation ?? 0;
+    if (!Number.isFinite(value)) return String(fallback);
     const rotation = round1(value);
-    setObjectState(data.doc, data.keyframeId, objectId, { rotation }, { origin: origin.value });
+    applyPosePatch(objectId, { rotation });
     return String(rotation);
   }
 
@@ -360,10 +378,9 @@ export function useObjectActions(deps: EditorActionDeps) {
   }
 
   function setVisible(checked: boolean): void {
-    const data = requireDoc();
     const objectId = selectedObjectId.value;
-    if (!data || !objectId) return;
-    setObjectState(data.doc, data.keyframeId, objectId, { visible: checked }, { origin: origin.value });
+    if (!objectId) return;
+    applyPosePatch(objectId, { visible: checked });
   }
 
   function onVisibleChange(event: Event): void {
@@ -485,20 +502,30 @@ export function useObjectActions(deps: EditorActionDeps) {
   function nudgeSelectedObjects(deltaX: number, deltaY: number): void {
     const current = scene.value;
     const connection = room.room.value;
+    if (playback.playing.value) playback.pause();
     const keyframe = selectedKeyframe.value;
-    const frame = selection.frame.value;
+    const liveFrame = playback.displayFrame.value;
     if (!current || !connection || !keyframe || structureBusy.value) return;
     if (selectedObjectIds.value.length === 0) return;
+    const overrides: Record<string, Partial<SceneState>> = {};
+    for (const id of selectedObjectIds.value) {
+      const pose = liveFrame?.poses[id];
+      if (!pose) continue;
+      const x = round1(clamp(pose.x + deltaX, 0, current.arena.width));
+      const y = round1(clamp(pose.y + deltaY, 0, current.arena.height));
+      if (x === pose.x && y === pose.y) continue;
+      overrides[id] = { x, y };
+    }
+    if (Object.keys(overrides).length === 0) return;
+    if (playback.isBetweenKeyframes.value) {
+      void ensureEditableKeyframeForEdit({ initialStateOverrides: overrides });
+      return;
+    }
     const doc = connection.doc;
     doc.transact(
       () => {
-        for (const id of selectedObjectIds.value) {
-          const pose = frame?.poses[id];
-          if (!pose) continue;
-          const x = round1(clamp(pose.x + deltaX, 0, current.arena.width));
-          const y = round1(clamp(pose.y + deltaY, 0, current.arena.height));
-          if (x === pose.x && y === pose.y) continue;
-          setObjectState(doc, keyframe.id, id, { x, y }, { origin: origin.value });
+        for (const [id, patch] of Object.entries(overrides)) {
+          setObjectState(doc, keyframe.id, id, patch, { origin: origin.value });
         }
       },
       origin.value,

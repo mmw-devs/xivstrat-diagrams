@@ -91,5 +91,35 @@ test("拆分后的领域动作支持无 DOM Event 的类型化调用与校验", 
   assert.equal(editor.setArenaMetersPerUnit(""), "");
   assert.equal(editor.scene.value?.arena.metersPerUnit, undefined);
 
+  // 统一时间轴：新增步骤帧、移动帧同步步骤、互转与删除清理
+  const stepsBefore = editor.steps.value.length;
+  const kfsBefore = editor.sortedKeyframes.value.length;
+  await editor.addNewKeyframe({ withStep: true });
+  assert.equal(editor.sortedKeyframes.value.length, kfsBefore + 1);
+  assert.equal(editor.steps.value.length, stepsBefore + 1);
+  const newKf = editor.sortedKeyframes.value.at(-1)!;
+  const boundStep = editor.steps.value.find((s) => s.atMs === newKf.atMs);
+  assert.ok(boundStep);
+
+  assert.equal(await editor.commitKeyframeTimeChange(newKf.id, newKf.atMs + 500), true);
+  assert.equal(
+    editor.steps.value.find((s) => s.id === boundStep!.id)?.atMs,
+    newKf.atMs + 500,
+  );
+
+  // 切换为纯过渡帧，再切回步骤帧
+  await editor.toggleKeyframeStep(newKf.id);
+  assert.equal(editor.steps.value.some((s) => s.atMs === newKf.atMs + 500), false);
+  await editor.toggleKeyframeStep(newKf.id);
+  assert.equal(editor.steps.value.some((s) => s.atMs === newKf.atMs + 500), true);
+
+  // 删除步骤帧同步清理绑定步骤
+  editor.selectKeyframe(newKf.id);
+  editor.removeCurrentKeyframe();
+  assert.ok(editor.pendingDelete.value?.label.includes("步骤"));
+  await editor.confirmDelete();
+  assert.equal(editor.sortedKeyframes.value.length, kfsBefore);
+  assert.equal(editor.steps.value.length, stepsBefore);
+
   unmount();
 });

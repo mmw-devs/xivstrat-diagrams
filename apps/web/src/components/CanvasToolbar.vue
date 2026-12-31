@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed } from "vue";
 import { useEditorContext } from "../composables/editorContext";
 import { objectDisplay } from "../composables/editorLabels";
 import type { TrailMode } from "../trails";
@@ -8,9 +8,10 @@ import UiIcon from "./UiIcon.vue";
 const props = defineProps<{
   focused: boolean;
   grid: boolean;
-  stepIndex: number;
   routing: boolean;
   trailMode: TrailMode;
+  effectiveTrailMode: TrailMode;
+  editable: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -18,36 +19,59 @@ const emit = defineEmits<{
   toggleGrid: [];
   toggleSnap: [];
   cycleTrail: [];
-  steps: [];
-  jump: [index: number];
 }>();
 
-const trailLabel = computed(() => {
-  if (props.trailMode === "selected") return "选中";
-  if (props.trailMode === "all") return "全员";
-  return "关";
-});
-
 const {
-  previewing: showPlayer,
   steps,
-  addNewStep,
-  structureBusy,
+  sortedKeyframes,
+  selectedKeyframeId,
+  selectedKeyframe,
   selectedObject,
   path,
+  playback,
   dragging,
   snapEnabled,
 } = useEditorContext();
 
-const stepBar = ref<HTMLElement>();
+const trailLabel = computed(() => {
+  const mode = props.effectiveTrailMode;
+  if (mode === "active") return "拖尾";
+  if (mode === "selected") return "选中";
+  if (mode === "all") return "全员";
+  return "关";
+});
 
-watch(
-  () => props.stepIndex,
-  () => {
-    stepBar.value?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  },
-  { flush: "post" },
+const currentFrameIndex = computed(() =>
+  sortedKeyframes.value.findIndex((item) => item.id === selectedKeyframeId.value),
 );
+
+const badgeInfo = computed(() => {
+  if (playback.playing.value || playback.isBetweenKeyframes.value) {
+    const active = playback.activeStep.value;
+    if (active) {
+      return { kind: "step" as const, number: playback.activeStepIndex.value + 1, title: active.title };
+    }
+    return { kind: "time" as const, title: `${(playback.displayTimeMs.value / 1000).toFixed(2)} s` };
+  }
+  const kf = selectedKeyframe.value;
+  if (!kf) return null;
+  const idx = steps.value.findIndex((item) => item.atMs === kf.atMs);
+  if (idx >= 0) {
+    return { kind: "step" as const, number: idx + 1, title: steps.value[idx]!.title };
+  }
+  return { kind: "frame" as const, title: `过渡帧 ${currentFrameIndex.value + 1}` };
+});
+
+function blurOnMouseClick(event: MouseEvent): void {
+  if (event.detail > 0 && event.currentTarget instanceof HTMLElement) {
+    event.currentTarget.blur();
+  }
+}
+
+function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
+  blurOnMouseClick(event);
+  playback.stepKeyframe(delta);
+}
 </script>
 
 <template>
@@ -71,37 +95,52 @@ watch(
       <span class="spacer"></span>
     </template>
     <template v-else>
-      <nav ref="stepBar" class="step-bar" aria-label="攻略步骤">
-        <button v-for="(step, index) in steps" :key="step.id" type="button" class="jump"
-          :aria-current="stepIndex === index ? 'step' : undefined"
-          :title="step.title + ' · ' + step.atMs + ' ms' + (showPlayer ? '' : ' · 跳到最近关键帧')" @click="emit('jump', index)">
-          <b>{{ index + 1 }}</b><span>{{ step.title }}</span>
-        </button>
-        <button v-if="!showPlayer" class="btn flat icon" title="添加步骤" aria-label="添加步骤" :disabled="structureBusy" @click="addNewStep(); emit('steps')">
-          <UiIcon name="plus" />
-        </button>
-      </nav>
+      <div class="frame-nav" aria-label="当前帧导航">
+        <button
+          class="btn flat icon nav-btn"
+          type="button"
+          title="上一帧 ([)"
+          aria-label="上一帧"
+          :disabled="playback.playing.value || currentFrameIndex <= 0 && !playback.isBetweenKeyframes.value"
+          @click="selectRelativeFrame($event, -1)"
+        ><UiIcon name="previous" :size="15" /></button>
+        <span v-if="badgeInfo" class="frame-badge">
+          <template v-if="badgeInfo.kind === 'step'">
+            <b>{{ badgeInfo.number }}</b>
+            <span class="frame-badge-title">{{ badgeInfo.title }}</span>
+          </template>
+          <span v-else class="frame-badge-title muted">{{ badgeInfo.title }}</span>
+        </span>
+        <button
+          class="btn flat icon nav-btn"
+          type="button"
+          title="下一帧 (])"
+          aria-label="下一帧"
+          :disabled="playback.playing.value || (currentFrameIndex < 0 || currentFrameIndex >= sortedKeyframes.length - 1) && !playback.isBetweenKeyframes.value"
+          @click="selectRelativeFrame($event, 1)"
+        ><UiIcon name="next" :size="15" /></button>
+      </div>
       <span class="spacer"></span>
-      <button v-if="showPlayer" class="btn small primary" @click="showPlayer = false">返回编辑</button>
-      <button v-else class="btn small path-entry" :disabled="!!path.unavailable || dragging"
-        :title="path.unavailable || '绘制选中对象在两帧之间的移动路径'" @click="path.begin">
+      <button class="btn small path-entry" :disabled="!editable || !!path.unavailable || dragging"
+        :title="editable ? (path.unavailable || '绘制选中对象在两帧之间的移动路径') : '请先回到关键帧再绘制路径'" @click="path.begin">
         <UiIcon name="route" :size="16" />绘制路径
       </button>
     </template>
-    <button v-if="!showPlayer" class="btn small snap-toggle" aria-label="网格吸附" :aria-pressed="snapEnabled"
-      :title="snapEnabled ? '已开启网格吸附，按住 Alt 可自由移动' : '吸附到最近的网格交点'" @click="emit('toggleSnap')">
+
+    <button class="btn small snap-toggle" aria-label="网格吸附" :aria-pressed="snapEnabled" :disabled="playback.playing.value"
+      :title="snapEnabled ? '已开启网格吸附，按住 Alt 可自由移动' : '吸附到最近的网格交点'" @click="blurOnMouseClick($event); emit('toggleSnap')">
       <UiIcon name="magnet" :size="16" />吸附
     </button>
-    <button v-if="routing" class="btn small primary" title="结束路径编辑（Esc）" @click="path.finish"><UiIcon name="check" :size="15" />完成</button>
+    <button v-if="routing" class="btn small primary" title="结束路径编辑（Esc）" @click="blurOnMouseClick($event); path.finish()"><UiIcon name="check" :size="15" />完成</button>
     <template v-else>
-      <button class="btn small trail-toggle" aria-label="运动尾迹" :aria-pressed="trailMode !== 'off'"
-        :title="`运动尾迹：${trailLabel}（点击切换：选中 / 全员 / 关）`" @click="emit('cycleTrail')">
+      <button class="btn small trail-toggle" aria-label="运动尾迹" :aria-pressed="effectiveTrailMode !== 'off'"
+        :title="`运动尾迹：${trailLabel}（点击切换：${playback.playing.value ? '拖尾' : '选中'} / 全员 / 关）`" @click="blurOnMouseClick($event); emit('cycleTrail')">
         <UiIcon name="trail" :size="15" /><span class="trail-text">{{ trailLabel }}</span>
       </button>
-      <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线" aria-label="辅助线" @click="emit('toggleGrid')">
+      <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线" aria-label="辅助线" @click="blurOnMouseClick($event); emit('toggleGrid')">
         <UiIcon name="grid" :size="17" />
       </button>
-      <button class="btn flat icon focus-btn" :aria-pressed="focused" title="切换专注模式" aria-label="专注模式" @click="emit('focusMode')">
+      <button class="btn flat icon focus-btn" :aria-pressed="focused" title="切换专注模式" aria-label="专注模式" @click="blurOnMouseClick($event); emit('focusMode')">
         <UiIcon :name="focused ? 'shrink' : 'expand'" />
       </button>
     </template>
@@ -109,15 +148,12 @@ watch(
 </template>
 
 <style scoped>
-.canvas-bar, .step-bar, .jump { display: flex; align-items: center; }
-.canvas-bar { flex: none; padding: 0 12px; gap: 4px; background: #f6f2e8; border-bottom: 1px solid var(--border); }
-.step-bar { min-width: 0; overflow-x: auto; gap: 5px; scrollbar-width: thin; }
-.jump { padding: 0 10px; height: 46px; border: 0; cursor: pointer; background: transparent; gap: 7px; flex: none; font-size: 13px; }
-.jump span { max-width: 10em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.jump b { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 4px; background: #e6e2d8; color: #646061; border-radius: 5px; font: 600 12px "Segoe UI", sans-serif; }
-.jump:hover { color: var(--accent); }
-.jump[aria-current] { color: var(--accent-strong); font-weight: 600; box-shadow: inset 0 -3px var(--accent); }
-.jump[aria-current] b { background: var(--accent); color: white; }
+.canvas-bar { display: flex; align-items: center; flex: none; min-height: 46px; padding: 0 12px; gap: 4px; background: #f6f2e8; border-bottom: 1px solid var(--border); }
+.frame-nav { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.nav-btn { min-width: 28px; min-height: 28px; padding: 4px; }
+.frame-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--accent-strong); min-width: 0; max-width: 16em; }
+.frame-badge b { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; background: var(--accent); color: #fff; border-radius: 5px; font-size: 12px; flex: none; }
+.frame-badge-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snap-toggle, .trail-toggle { color: var(--muted); background: transparent; }
 .snap-toggle[aria-pressed=true], .trail-toggle[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
 .curve-active { color: var(--accent-strong); background: var(--accent-soft); font-weight: 600; }
@@ -141,6 +177,5 @@ watch(
   .path-bar { height: 41px; }
   .focus-btn { display: none; }
   .canvas-bar { padding: 0 5px; }
-  .jump { padding: 0 6px; height: 40px; }
 }
 </style>

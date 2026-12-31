@@ -19,6 +19,12 @@ interface AssetItem {
   glyph?: Glyph;
 }
 
+function shortAssetName(item: AssetItem): string {
+  if (item.key === "any") return "任意";
+  if (item.key.startsWith("waymark-")) return `标点 ${item.key.slice("waymark-".length).toUpperCase()}`;
+  return item.label;
+}
+
 const roleOrder = ["all", "any", "tank", "healer", "dps", "melee", "ranged", "magic", "ranged-magic"];
 const roles: AssetItem[] = ACTOR_ROLE_OPTIONS
   .filter((item) => !["waymark", "marker"].includes(item.value))
@@ -105,7 +111,7 @@ function onDragStart(item: AssetItem, event: DragEvent): void {
           <svg v-else class="asset-icon" viewBox="0 0 40 40" aria-hidden="true">
             <text x="20" y="26" text-anchor="middle" font-size="28" font-family="Georgia, serif" font-weight="600" fill="#454155">T</text>
           </svg>
-          <span v-if="item.glyph || resolveActorIconUrls(item.key)?.[0]" class="asset-name">{{ item.key === 'any' ? '任意' : item.label }}</span>
+          <span v-if="item.glyph || resolveActorIconUrls(item.key)?.[0]" class="asset-name">{{ shortAssetName(item) }}</span>
         </button>
       </div>
     </div>

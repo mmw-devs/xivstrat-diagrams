@@ -9,8 +9,6 @@ import ObjectListPanel from "../components/ObjectListPanel.vue";
 import AssetPanel from "../components/AssetPanel.vue";
 import ObjectPropertiesPanel from "../components/ObjectPropertiesPanel.vue";
 import CanvasPanel from "../components/CanvasPanel.vue";
-import KeyframePanel from "../components/KeyframePanel.vue";
-import StepPanel from "../components/StepPanel.vue";
 import ArenaSettingsPanel from "../components/ArenaSettingsPanel.vue";
 
 const props = defineProps<{ id: string }>();
@@ -22,16 +20,13 @@ const tabs = [
   { id: "canvas", label: "画布", icon: "cursor" },
   { id: "objects", label: "素材", icon: "elements" },
   { id: "props", label: "属性", icon: "settings" },
-  { id: "keyframes", label: "关键帧", icon: "frame" },
-  { id: "steps", label: "步骤", icon: "steps" },
+  { id: "arena", label: "场地", icon: "grid" },
 ] as const;
 const inspectorTabs = [
   { id: "props", label: "属性" },
   { id: "arena", label: "场地" },
-  { id: "keyframes", label: "关键帧" },
-  { id: "steps", label: "步骤" },
 ] as const;
-type Tab = (typeof tabs)[number]["id"] | "arena";
+type Tab = (typeof tabs)[number]["id"];
 const active = ref<Tab>("canvas");
 const focused = ref(false);
 const confirmDialog = ref<HTMLDialogElement>();
@@ -105,8 +100,6 @@ watch(() => editor.path.editing, (editing) => {
         <CanvasPanel
           :focused="focused"
           @focus-mode="focused = !focused"
-          @steps="active = 'steps'; focused = false"
-          @keyframes="active = 'keyframes'; focused = false"
         />
         <aside class="side-panel right-panel" aria-label="编辑属性">
           <div class="inspector-tabs">
@@ -116,8 +109,6 @@ watch(() => editor.path.editing, (editing) => {
           </div>
           <div ref="inspector" class="inspector">
             <ArenaSettingsPanel v-if="active === 'arena'" />
-            <KeyframePanel v-else-if="active === 'keyframes'" />
-            <StepPanel v-else-if="active === 'steps'" />
             <ObjectPropertiesPanel v-else-if="selectedObjectId" />
             <div v-else class="empty-inspector">
               <div class="empty muted"><UiIcon name="cursor" :size="26" /><p>选择场地或列表中的对象以编辑属性</p></div>

@@ -13,6 +13,7 @@ const {
   selectedObjectIds,
   selectedObject,
   path,
+  playback,
   snapEnabled,
   previewOffset,
   viewport,
@@ -39,7 +40,12 @@ const {
   </div>
   <div v-else class="canvas-status">
     <span class="mono">{{ scene?.arena.width }} × {{ scene?.arena.height }}</span>
-    <span v-if="previewOffset">移动 {{ previewOffset.x }}, {{ previewOffset.y }}</span>
+    <span v-if="playback.playing.value">正在播放 · 点击画布对象可随时暂停接管 · Space 暂停</span>
+    <span v-else-if="playback.isBetweenKeyframes.value && playback.nearbyAutoSnapKeyframe.value">
+      靠近关键帧（{{ (playback.nearbyAutoSnapKeyframe.value.atMs / 1000).toFixed(2) }} s）· 拖动将自动吸附
+    </span>
+    <span v-else-if="playback.isBetweenKeyframes.value">停在中间时刻 · 拖动或编辑属性将自动插过渡帧</span>
+    <span v-else-if="previewOffset">移动 {{ previewOffset.x }}, {{ previewOffset.y }}</span>
     <span v-else-if="selectedObjectIds.length > 1">已选 {{ selectedObjectIds.length }} 个对象</span>
     <span v-else-if="sameFrameEditorCount">{{ sameFrameEditorCount }} 位协作者在同一帧</span>
     <template v-else>

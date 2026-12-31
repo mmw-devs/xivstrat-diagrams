@@ -4,6 +4,7 @@ import { useEditorSelection } from "./useEditorSelection";
 import { useEditorActions } from "./useEditorActions";
 import { useCanvasMode } from "./useCanvasMode";
 import { useCanvasViewport } from "./useCanvasViewport";
+import { useTimelinePlayback } from "./useTimelinePlayback";
 import { useCanvasDrag } from "./useCanvasDrag";
 import { usePathEditor } from "./usePathEditor";
 import { round1 } from "./utils";
@@ -13,10 +14,12 @@ export function useEditor(id: string) {
   const selection = useEditorSelection(room.scene, room.uiError);
   const canvasMode = useCanvasMode();
   const viewport = useCanvasViewport();
+  const playback = useTimelinePlayback(room.scene, selection, canvasMode);
   const helpOpen = ref(false);
-  const actions = useEditorActions(id, room, selection);
-  const drag = useCanvasDrag(room, selection, canvasMode);
+  const actions = useEditorActions(id, room, selection, playback);
+  const drag = useCanvasDrag(room, selection, canvasMode, playback, actions.ensureEditableKeyframeForEdit);
   const path = usePathEditor(room, selection, canvasMode);
+  let spacePressed = false;
 
   // 在线协作只广播当前所在关键帧和选中的对象，不广播播放进度。
   watch(
@@ -53,11 +56,18 @@ export function useEditor(id: string) {
       return;
     }
 
-    if (modeKind === "preview" || document.querySelector("dialog[open]")) return;
+    if (typeof document !== "undefined" && document.querySelector("dialog[open]")) return;
 
     if (event.code === "Space" && !mod && !event.altKey && (event.target as HTMLElement | null)?.tagName !== "BUTTON") {
-      viewport.setSpaceHeld(true);
       event.preventDefault();
+      if (event.repeat) return;
+      if (event.shiftKey) {
+        if (playback.playing.value) playback.pause();
+        else playback.playSegment();
+        return;
+      }
+      spacePressed = true;
+      viewport.setSpaceHeld(true);
       return;
     }
 
@@ -77,10 +87,30 @@ export function useEditor(id: string) {
         event.preventDefault();
         return;
       }
+      if (modeKind === "idle" || modeKind === "preview") {
+        if (event.key === "[") {
+          event.preventDefault();
+          playback.stepKeyframe(-1);
+          return;
+        }
+        if (event.key === "]") {
+          event.preventDefault();
+          playback.stepKeyframe(1);
+          return;
+        }
+        if (event.key === "Home") {
+          event.preventDefault();
+          playback.restart();
+          return;
+        }
+      }
     }
 
     if (event.key === "Escape") {
-      if (modeKind === "path-edit") {
+      if (modeKind === "preview") {
+        playback.pause();
+        event.preventDefault();
+      } else if (modeKind === "path-edit") {
         path.finish();
         event.preventDefault();
       } else if (actions.pendingDelete.value) {
@@ -95,6 +125,8 @@ export function useEditor(id: string) {
       }
       return;
     }
+
+    if (modeKind === "preview") return;
 
     if (mod && key === "z") {
       event.preventDefault();
@@ -153,10 +185,19 @@ export function useEditor(id: string) {
   }
 
   function onKeyup(event: KeyboardEvent): void {
-    if (event.code === "Space") viewport.setSpaceHeld(false);
+    if (event.code === "Space") {
+      const shouldToggle = spacePressed && !viewport.pannedDuringSpace.value;
+      spacePressed = false;
+      viewport.setSpaceHeld(false);
+      if (shouldToggle) {
+        event.preventDefault();
+        playback.togglePlay(!playback.playing.value && path.editing ? path.previewStart : undefined);
+      }
+    }
   }
 
   function onWindowBlur(): void {
+    spacePressed = false;
     viewport.setSpaceHeld(false);
   }
 
@@ -178,6 +219,7 @@ export function useEditor(id: string) {
     ...drag,
     canvasMode,
     viewport,
+    playback,
     helpOpen,
     previewing: canvasMode.previewing,
     path,
