@@ -252,7 +252,7 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
         <p>拖动素材到场地，或点击素材放到中心。点选对象可修改属性，拖动空白处可框选。添加关键帧后移动对象，在属性中设置进入该帧的过渡。</p>
         <p>开启「吸附」后，拖动对象、放置素材和编辑路径会对齐网格交点。多选拖动保持队形。按住 Alt 临时关闭吸附，方向键仍可微调。</p>
         <p>选中对象后点击「绘制路径」。点空白追加途经点，点线段插入，拖动编号点或终点可调整路线。切到「手绘」按住拖动，松手会重画整段。点「曲线」可在折线与平滑样条间切换，属性面板支持设置缓动曲线。每次修改都可撤销。</p>
-        <p>选中圆形、环形、扇形或直线范围时，可直接拖动边缘手柄调整半径/长度，拖动黄色手柄旋转朝向（按住 Shift 吸附 15°）。右侧「场地」标签可设置高分辨率副本背景图与比例尺。</p>
+        <p>选中圆形、环形、扇形或直线范围时，可直接拖动边缘手柄调整半径/长度，拖动黄色手柄旋转朝向（按住 Shift 吸附 15°）。画布上方工具栏「场地」下拉面板可设置辅助网格、高分辨率副本背景图与比例尺。</p>
         <p>步骤控制讲解顺序。编辑时点击步骤会选择最近的关键帧，试播时则跳到步骤的准确时间。</p>
         <hr />
         <div v-for="group in shortcutGroups" :key="group.title" class="shortcut-group">
@@ -320,9 +320,9 @@ kbd { background: var(--surface-soft); border: 1px solid var(--border); border-r
   .editor-head .flat span { display: none; }
 }
 @media (max-width: 885px) {
-  .editor-head :deep(.brand span), .scene-name svg { display: none; }
+  .scene-name svg { display: none; }
   .scene-name { padding: 0 4px; }
-  .editor-head .brand { margin: 0; }
+  .editor-head .brand { margin: 0; font-size: 17px; }
 }
 @media (max-width: 740px) {
   .editor-head { flex-wrap: wrap; height: auto; margin: 8px 8px 0; padding: 7px 8px; row-gap: 4px; border-radius: 14px; }

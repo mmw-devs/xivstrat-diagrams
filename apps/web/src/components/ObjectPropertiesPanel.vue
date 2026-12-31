@@ -7,6 +7,8 @@ import { useEditorContext } from "../composables/editorContext";
 import UiIcon from "./UiIcon.vue";
 import NumberStepper from "./NumberStepper.vue";
 
+defineProps<{ compact?: boolean }>();
+
 const editor = useEditorContext();
 const {
   scene,
@@ -89,8 +91,8 @@ function changeTransition(event: Event) {
     <div class="object-head">
       <img v-if="actorIcons.length" :src="actorIcons[0]" class="actor-preview-icon" alt="" />
       <div class="grow">
-        <h3>{{ objectDisplay(selectedObject) }}</h3>
-        <span class="muted">{{ objectKindLabel(selectedObject) }}<template v-if="objectDisplay(selectedObject) !== selectedObject.id"> · {{ selectedObject.id }}</template></span>
+        <h3 v-if="!compact">{{ objectDisplay(selectedObject) }}</h3>
+        <span class="muted">{{ objectKindLabel(selectedObject) }}<template v-if="compact || objectDisplay(selectedObject) !== selectedObject.id"> · {{ selectedObject.id }}</template></span>
       </div>
       <button class="btn flat icon" title="复制所选对象" aria-label="复制所选对象" :disabled="structureBusy" @click="duplicateSelectedObjects"><UiIcon name="copy" :size="16" /></button>
       <button class="btn flat icon" title="删除对象" aria-label="删除对象" :disabled="structureBusy || objects.length <= 1" @click="removeSelectedObject"><UiIcon name="trash" :size="16" /></button>

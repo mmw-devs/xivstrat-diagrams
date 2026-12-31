@@ -19,11 +19,25 @@ export function useEditor(id: string) {
   const playback = useTimelinePlayback(room.scene, selection, canvasMode);
   const contextMenu = useContextMenu();
   const floatingPanels = useFloatingPanels();
+  const inspectorDismissed = ref(false);
   const helpOpen = ref(false);
   const actions = useEditorActions(id, room, selection, playback);
-  const drag = useCanvasDrag(room, selection, canvasMode, playback, actions.ensureEditableKeyframeForEdit);
+  const drag = useCanvasDrag(room, selection, canvasMode, playback, actions.ensureEditableKeyframeForEdit, () => {
+    inspectorDismissed.value = false;
+  });
   const path = usePathEditor(room, selection, canvasMode);
   let spacePressed = false;
+
+  function openObjectInspector(): void {
+    inspectorDismissed.value = false;
+  }
+
+  watch(
+    () => selection.selectedObjectId.value,
+    () => {
+      inspectorDismissed.value = false;
+    },
+  );
 
   // 在线协作只广播当前所在关键帧和选中的对象，不广播播放进度。
   watch(
@@ -302,6 +316,8 @@ export function useEditor(id: string) {
     playback,
     contextMenu,
     floatingPanels,
+    inspectorDismissed,
+    openObjectInspector,
     helpOpen,
     previewing: canvasMode.previewing,
     path,

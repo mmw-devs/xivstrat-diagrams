@@ -24,6 +24,7 @@ export function useCanvasDrag(
   canvasMode: CanvasModeState,
   playback: TimelinePlaybackState,
   ensureEditableKeyframeForEdit: KeyframeActions["ensureEditableKeyframeForEdit"],
+  onObjectClick?: (objectId: string) => void,
 ) {
   const dragging = canvasMode.isDragging;
   const grid = ref(true);
@@ -316,9 +317,12 @@ export function useCanvasDrag(
       if (canceled) return;
       if (wasMoved) {
         commitMove();
-      } else if (!additive && hitId && selection.selectedObjectIds.value.length > 1) {
-        // 在多选状态里单击某个对象：收窄为只选中它。
-        selection.selectObject(hitId);
+      } else if (hitId) {
+        if (!additive && selection.selectedObjectIds.value.length > 1) {
+          // 在多选状态里单击某个对象：收窄为只选中它。
+          selection.selectObject(hitId);
+        }
+        onObjectClick?.(hitId);
       }
       hitId = "";
       return;

@@ -2,7 +2,6 @@
 import { ACTOR_ROLE_OPTIONS, resolveActorIconUrls } from "../assets";
 import { ASSET_MIME, type AssetDragPayload } from "../assetDrag";
 import { useEditorContext } from "../composables/editorContext";
-import PanelBox from "./PanelBox.vue";
 
 const emit = defineEmits<{ added: [] }>();
 const { addObjectAt, structureBusy } = useEditorContext();
@@ -60,10 +59,8 @@ function onDragStart(item: AssetItem, event: DragEvent): void {
 </script>
 
 <template>
-  <PanelBox title="素材" class="asset-panel">
-    <template #actions>
-      <span class="muted asset-hint">拖到画布，或点击放到中间</span>
-    </template>
+  <div class="asset-panel">
+    <p class="muted asset-hint">拖到画布，或点击放到中间</p>
     <div v-for="group in categories" :key="group.title" class="asset-group">
       <h3>{{ group.title }}</h3>
       <div class="asset-grid">
@@ -115,12 +112,12 @@ function onDragStart(item: AssetItem, event: DragEvent): void {
         </button>
       </div>
     </div>
-  </PanelBox>
+  </div>
 </template>
 
 <style scoped>
-.asset-panel { border-bottom: 1px solid var(--paper-border); padding: 12px 14px 16px; }
-.asset-hint { font-size: 11px; }
+.asset-panel { padding: 10px 12px 14px; }
+.asset-hint { font-size: 11px; margin-bottom: 8px; }
 .asset-group + .asset-group { margin-top: 10px; }
 .asset-group h3 { display: flex; gap: 8px; align-items: center; margin-bottom: 5px; font-size: 12px; color: var(--muted); font-weight: 500; }
 .asset-group h3::after { content: ""; height: 1px; background: var(--border); flex: 1; }

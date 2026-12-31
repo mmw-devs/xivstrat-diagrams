@@ -80,7 +80,7 @@ test("useFloatingPanels 支持置顶、折叠、复位与 localStorage 记忆/�
 
   fp.bringToFront("assets");
   assert.ok(fp.zIndexOf("assets") > fp.zIndexOf("timeline"));
-  assert.ok(fp.zIndexOf("assets") > fp.zIndexOf("inspector"));
+  assert.ok(fp.zIndexOf("assets") > fp.zIndexOf("objects"));
 
   fp.setOffset("timeline", { x: 40, y: -120 });
   fp.toggleCollapsed("assets");

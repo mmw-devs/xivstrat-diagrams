@@ -11,6 +11,7 @@ import CanvasStatusBar from "./CanvasStatusBar.vue";
 import RemotePresenceLayer from "./RemotePresenceLayer.vue";
 import SceneStage from "./SceneStage.vue";
 import TransformOverlay from "./TransformOverlay.vue";
+import ObjectPropertiesPopover from "./ObjectPropertiesPopover.vue";
 import TimelinePanel from "./TimelinePanel.vue";
 import PathOverlay from "./PathOverlay.vue";
 
@@ -291,6 +292,8 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
       <CanvasStatusBar :same-frame-editor-count="sameFrameEditors.length" />
       <TimelinePanel />
     </div>
+
+    <ObjectPropertiesPopover :stage-element="stageRef" :routing="routing" />
   </section>
 </template>
 

@@ -1,11 +1,11 @@
 import { computed, ref, type CSSProperties } from "vue";
 import { clamp } from "./utils";
 
-export type FloatingPanelId = "assets" | "inspector" | "toolbar" | "timeline";
+export type FloatingPanelId = "assets" | "objects" | "toolbar" | "timeline";
 
 export const FLOATING_PANEL_IDS: readonly FloatingPanelId[] = [
   "assets",
-  "inspector",
+  "objects",
   "toolbar",
   "timeline",
 ];
@@ -30,22 +30,22 @@ export interface RectBox {
 
 interface StoredLayout {
   offsets?: Partial<Record<FloatingPanelId, PanelOffset>>;
-  collapsed?: Partial<Record<"assets" | "inspector", boolean>>;
+  collapsed?: Partial<Record<"assets" | "objects", boolean>>;
 }
 
 function defaultOffsets(): Record<FloatingPanelId, PanelOffset> {
   return {
     assets: { x: 0, y: 0 },
-    inspector: { x: 0, y: 0 },
+    objects: { x: 0, y: 0 },
     toolbar: { x: 0, y: 0 },
     timeline: { x: 0, y: 0 },
   };
 }
 
-function defaultCollapsed(): Record<"assets" | "inspector", boolean> {
+function defaultCollapsed(): Record<"assets" | "objects", boolean> {
   return {
     assets: false,
-    inspector: false,
+    objects: false,
   };
 }
 
@@ -85,9 +85,9 @@ function readStoredLayout(): StoredLayout {
         }
       }
     }
-    const collapsed: Partial<Record<"assets" | "inspector", boolean>> = {};
+    const collapsed: Partial<Record<"assets" | "objects", boolean>> = {};
     if (record.collapsed && typeof record.collapsed === "object") {
-      for (const id of ["assets", "inspector"] as const) {
+      for (const id of ["assets", "objects"] as const) {
         const value = (record.collapsed as Record<string, unknown>)[id];
         if (typeof value === "boolean") collapsed[id] = value;
       }
@@ -100,7 +100,7 @@ function readStoredLayout(): StoredLayout {
 
 function writeStoredLayout(
   offsets: Record<FloatingPanelId, PanelOffset>,
-  collapsed: Record<"assets" | "inspector", boolean>,
+  collapsed: Record<"assets" | "objects", boolean>,
 ): void {
   const storage = safeStorage();
   if (!storage) return;
@@ -108,7 +108,7 @@ function writeStoredLayout(
     const hasCustom =
       FLOATING_PANEL_IDS.some((id) => offsets[id].x !== 0 || offsets[id].y !== 0) ||
       collapsed.assets ||
-      collapsed.inspector;
+      collapsed.objects;
     if (!hasCustom) {
       storage.removeItem(FLOATING_PANELS_STORAGE_KEY);
       return;
@@ -179,7 +179,7 @@ export function useFloatingPanels() {
     ...defaultOffsets(),
     ...stored.offsets,
   });
-  const collapsed = ref<Record<"assets" | "inspector", boolean>>({
+  const collapsed = ref<Record<"assets" | "objects", boolean>>({
     ...defaultCollapsed(),
     ...stored.collapsed,
   });
@@ -190,7 +190,7 @@ export function useFloatingPanels() {
     () =>
       FLOATING_PANEL_IDS.some((id) => offsets.value[id].x !== 0 || offsets.value[id].y !== 0) ||
       collapsed.value.assets ||
-      collapsed.value.inspector,
+      collapsed.value.objects,
   );
 
   function persist(): void {
@@ -227,7 +227,7 @@ export function useFloatingPanels() {
     persist();
   }
 
-  function toggleCollapsed(id: "assets" | "inspector"): void {
+  function toggleCollapsed(id: "assets" | "objects"): void {
     collapsed.value = {
       ...collapsed.value,
       [id]: !collapsed.value[id],
@@ -240,7 +240,7 @@ export function useFloatingPanels() {
       ...offsets.value,
       [id]: { x: 0, y: 0 },
     };
-    if (id === "assets" || id === "inspector") {
+    if (id === "assets" || id === "objects") {
       collapsed.value = {
         ...collapsed.value,
         [id]: false,

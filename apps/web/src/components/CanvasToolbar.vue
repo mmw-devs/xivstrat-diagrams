@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useEditorContext } from "../composables/editorContext";
 import { objectDisplay } from "../composables/editorLabels";
 import type { TrailMode } from "../trails";
+import ArenaSettingsPanel from "./ArenaSettingsPanel.vue";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 }>();
 
 const {
+  scene,
   steps,
   sortedKeyframes,
   selectedKeyframeId,
@@ -34,6 +36,73 @@ const {
   floatingPanels,
   contextMenu,
 } = useEditorContext();
+
+const arenaMenuOpen = ref(false);
+const arenaTriggerRef = ref<HTMLButtonElement | null>(null);
+const arenaDropdownRef = ref<HTMLElement | null>(null);
+const arenaPos = ref({ left: 0, top: 0 });
+
+const hasArenaCustom = computed(
+  () => !!scene.value?.arena.background?.assetId || scene.value?.arena.metersPerUnit !== undefined,
+);
+
+function positionArenaDropdown(): void {
+  const trigger = arenaTriggerRef.value;
+  if (!trigger) return;
+  const tRect = trigger.getBoundingClientRect();
+  const width = 300;
+  const margin = 10;
+  const left = Math.max(margin, Math.min(window.innerWidth - width - margin, tRect.right - width));
+  const top = Math.min(window.innerHeight - margin - 260, tRect.bottom + 8);
+  arenaPos.value = { left: Math.round(left), top: Math.round(Math.max(margin, top)) };
+}
+
+function toggleArenaMenu(event: MouseEvent): void {
+  blurOnMouseClick(event);
+  contextMenu.closeMenu();
+  arenaMenuOpen.value = !arenaMenuOpen.value;
+  if (arenaMenuOpen.value) {
+    positionArenaDropdown();
+    void nextTick(positionArenaDropdown);
+  }
+}
+
+function closeArenaMenu(): void {
+  arenaMenuOpen.value = false;
+}
+
+function onArenaOutsidePointerDown(event: PointerEvent): void {
+  if (!arenaMenuOpen.value) return;
+  const target = event.target as Node | null;
+  if (target && (arenaDropdownRef.value?.contains(target) || arenaTriggerRef.value?.contains(target))) return;
+  closeArenaMenu();
+}
+
+function onArenaKeydown(event: KeyboardEvent): void {
+  if (arenaMenuOpen.value && event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeArenaMenu();
+  }
+}
+
+watch(() => props.routing, (next) => {
+  if (next) closeArenaMenu();
+});
+
+watch(() => floatingPanels.draggingId.value, (id) => {
+  if (id === "toolbar") closeArenaMenu();
+});
+
+window.addEventListener("pointerdown", onArenaOutsidePointerDown, true);
+window.addEventListener("keydown", onArenaKeydown, true);
+window.addEventListener("resize", closeArenaMenu);
+
+onBeforeUnmount(() => {
+  window.removeEventListener("pointerdown", onArenaOutsidePointerDown, true);
+  window.removeEventListener("keydown", onArenaKeydown, true);
+  window.removeEventListener("resize", closeArenaMenu);
+});
 
 const trailLabel = computed(() => {
   const mode = props.effectiveTrailMode;
@@ -151,10 +220,54 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
       <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线 (G)" aria-label="辅助线" @click="blurOnMouseClick($event); emit('toggleGrid')">
         <UiIcon name="grid" :size="17" />
       </button>
+      <button
+        ref="arenaTriggerRef"
+        type="button"
+        class="btn small flat arena-trigger"
+        :class="{ active: arenaMenuOpen }"
+        :aria-expanded="arenaMenuOpen"
+        aria-haspopup="true"
+        title="场地与背景设置"
+        @click.stop="toggleArenaMenu"
+      >
+        <span>场地</span>
+        <span v-if="hasArenaCustom" class="arena-dot" aria-hidden="true"></span>
+        <UiIcon name="down" :size="13" />
+      </button>
       <button class="btn flat icon focus-btn" :aria-pressed="focused" title="切换专注模式" aria-label="专注模式" @click="blurOnMouseClick($event); emit('focusMode')">
         <UiIcon :name="focused ? 'shrink' : 'expand'" />
       </button>
     </template>
+    <Teleport to="body">
+      <div
+        v-if="arenaMenuOpen"
+        ref="arenaDropdownRef"
+        class="arena-dropdown glass-surface"
+        :style="{ left: arenaPos.left + 'px', top: arenaPos.top + 'px' }"
+        role="dialog"
+        aria-label="场地与背景设置"
+        @pointerdown.stop
+      >
+        <div class="arena-dd-head">
+          <strong>场地与网格</strong>
+          <button type="button" class="arena-dd-close" aria-label="关闭场地设置" @click="closeArenaMenu">
+            <UiIcon name="close" :size="14" />
+          </button>
+        </div>
+        <div class="arena-dd-toggles">
+          <label class="field-row">
+            <input type="checkbox" :checked="grid" @change="emit('toggleGrid')" />
+            <span>显示辅助网格 (G)</span>
+          </label>
+          <label class="field-row">
+            <input type="checkbox" :checked="snapEnabled" :disabled="playback.playing.value" @change="emit('toggleSnap')" />
+            <span>网格吸附 (Shift+G)</span>
+          </label>
+        </div>
+        <hr />
+        <ArenaSettingsPanel :embedded="true" />
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -187,6 +300,26 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
 .route-info b { font-size: 13px; color: var(--accent-strong); max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
 .path-tools { display: flex; padding: 2px; background: rgba(231, 227, 217, 0.72); border-radius: 9px; }
 .path-tools .btn[aria-pressed=true] { background: var(--surface); color: var(--accent-strong); font-weight: 600; box-shadow: 0 1px 3px #291e1821; }
+.arena-trigger { gap: 3px; padding: 3px 6px; font-size: 12px; color: var(--muted); }
+.arena-trigger.active { color: var(--accent-strong); background: var(--accent-soft); }
+.arena-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); flex: none; }
+.arena-dropdown {
+  position: fixed;
+  z-index: 40;
+  width: 300px;
+  max-height: min(72vh, 460px);
+  overflow: auto;
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--paper-bg-strong);
+  border-radius: 14px;
+}
+.arena-dd-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.arena-dd-close { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.arena-dd-close:hover { background: rgba(60, 50, 41, 0.08); color: var(--text); }
+.arena-dd-toggles { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 @media (max-width: 1180px) {
   .route-info { display: none; }
   .path-bar { gap: 2px; }

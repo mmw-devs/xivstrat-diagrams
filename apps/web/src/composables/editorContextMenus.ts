@@ -143,6 +143,18 @@ export function buildObjectContextMenu(
       type: "header",
       label: isMulti ? `已选 ${count} 个对象` : objectDisplay(target),
     },
+  ];
+
+  if (editor.inspectorDismissed.value) {
+    entries.push({
+      type: "item",
+      id: "show-inspector",
+      label: "显示对象属性",
+      action: () => editor.openObjectInspector(),
+    });
+  }
+
+  entries.push(
     {
       type: "item",
       id: "duplicate",
@@ -239,7 +251,7 @@ export function buildObjectContextMenu(
         },
       ],
     },
-  ];
+  );
 
   if (isMulti) {
     entries.push({

@@ -7,7 +7,6 @@ import { objectDisplay, objectKindLabel } from "../composables/editorLabels";
 import { useEditorContext } from "../composables/editorContext";
 import { buildObjectContextMenu } from "../composables/editorContextMenus";
 import UiIcon from "./UiIcon.vue";
-import PanelBox from "./PanelBox.vue";
 
 const editor = useEditorContext();
 const {
@@ -15,6 +14,7 @@ const {
   frame,
   selectedObjectIds,
   selectObject,
+  openObjectInspector,
   contextMenu,
   objectAddOpen,
   newKind,
@@ -27,6 +27,7 @@ function onObjectClick(event: MouseEvent, objectId: string): void {
   selectObject(objectId, {
     additive: event.shiftKey || event.metaKey || event.ctrlKey,
   });
+  openObjectInspector();
 }
 
 function onObjectContextMenu(event: MouseEvent, objectId: string): void {
@@ -48,12 +49,13 @@ function onToneChange(event: Event): void {
 </script>
 
 <template>
-  <PanelBox class="object-panel" :title="`对象（${objects.length}）`">
-    <template #actions>
+  <div class="object-panel">
+    <div class="object-panel-actions">
+      <span class="muted count-hint">点击对象在画布旁编辑</span>
       <button class="btn small" type="button" @click="objectAddOpen = !objectAddOpen">
         <UiIcon :name="objectAddOpen ? 'close' : 'plus'" :size="15" />{{ objectAddOpen ? "收起" : "添加" }}
       </button>
-    </template>
+    </div>
 
     <div v-if="objectAddOpen" class="add-box">
       <label class="field">
@@ -115,12 +117,14 @@ function onToneChange(event: Event): void {
         <span v-else class="muted">隐藏</span>
       </button>
     </div>
-  </PanelBox>
+  </div>
 </template>
 
 <style scoped>
+.object-panel-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
+.count-hint { font-size: 11px; }
 .add-box { border: 1px dashed var(--paper-border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; background: var(--paper-bg-soft); }
-.object-panel { padding: 12px 14px; }
+.object-panel { padding: 10px 12px 12px; }
 .object-list { display: flex; flex-direction: column; gap: 2px; }
 .object-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 6px 8px; cursor: pointer; font-size: 13px; }
 .object-item:hover { background: var(--surface-soft); }
