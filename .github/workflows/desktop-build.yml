@@ -73,8 +73,9 @@ jobs:
         run: npm --prefix desktop install --no-audit --no-fund
 
       - name: 构建桌面安装包
+        shell: bash
         env:
-          # 以下签名与公证环境变量预留给后续接入开发者证书时使用；未配置时自动以未签名方式构建。
+          # 以下签名与公证环境变量预留给后续接入开发者证书时使用；为空时在运行前移除，避免 Tauri 将空字符串当成证书导入。
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -83,7 +84,18 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm --prefix desktop run build -- ${{ matrix.tauri_args }}
+          TAURI_ARGS: ${{ matrix.tauri_args }}
+        run: |
+          for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              unset "$var"
+            fi
+          done
+          if [ -n "$TAURI_ARGS" ]; then
+            npm --prefix desktop run build -- $TAURI_ARGS
+          else
+            npm --prefix desktop run build
+          fi
 
       - name: 上传安装包产物
         uses: actions/upload-artifact@v4
