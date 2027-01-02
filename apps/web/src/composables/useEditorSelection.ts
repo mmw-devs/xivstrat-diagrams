@@ -161,7 +161,21 @@ export function useEditorSelection(scene: Ref<Scene | null>, uiError: Ref<string
     uiError.value = "";
   }
 
-  function shapeNumber(key: "radius" | "innerRadius" | "outerRadius" | "angle" | "length" | "width"): number | undefined {
+  function shapeNumber(
+    key:
+      | "radius"
+      | "innerRadius"
+      | "outerRadius"
+      | "angle"
+      | "length"
+      | "width"
+      | "height"
+      | "sides"
+      | "count"
+      | "spacing"
+      | "spokes"
+      | "spokeWidth",
+  ): number | undefined {
     const object = shapeObject.value;
     if (!object) return undefined;
     return (object as unknown as Record<string, unknown>)[key] as number | undefined;

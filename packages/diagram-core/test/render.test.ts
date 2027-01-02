@@ -274,3 +274,89 @@ test("renderObjectLocalSvg 分离可旋转几何与正向标签，effectiveLayer
   assert.equal(tankParts.rotatableSvg, "");
   assert.match(tankParts.uprightSvg, /<circle cx="0" cy="0"/);
 });
+
+test("渲染：支持 transparent 背景与 dark 表面选项，缺省行为保持不变", () => {
+  const scene = parseScene({
+    version: SCENE_VERSION,
+    arena: { width: 200, height: 200, background: { assetId: "arena-1" } },
+    objects: [{ id: "zone", kind: "shape", shape: "circle", radius: 30, tone: "danger", label: "危险" }],
+    keyframes: [{ id: "k0", atMs: 0, states: { zone: { x: 100, y: 100 } } }],
+  });
+
+  const defaultSvg = renderSceneSvg(scene, 0, {
+    assetUrl: (id) => `https://example.test/${id}.webp`,
+  });
+  assert.match(defaultSvg, /<rect x="0" y="0" width="200" height="200" fill="#f8fafc"\/>/);
+  assert.match(defaultSvg, /<image href="https:\/\/example\.test\/arena-1\.webp"/);
+  assert.doesNotMatch(defaultSvg, /<style>/);
+
+  const transparentSvg = renderSceneSvg(scene, 0, {
+    assetUrl: (id) => `https://example.test/${id}.webp`,
+    background: "transparent",
+  });
+  assert.doesNotMatch(transparentSvg, /<rect x="0" y="0" width="200" height="200" fill="#f8fafc"\/>/);
+  assert.doesNotMatch(transparentSvg, /<image /);
+  assert.match(transparentSvg, /data-id="zone"/);
+
+  const darkSvg = renderSceneSvg(scene, 0, {
+    background: "transparent",
+    surface: "dark",
+  });
+  assert.match(darkSvg, /<style>.*#fff9eb.*#ff9560.*<\/style>/);
+});
+
+test("渲染：覆盖全部 15 种新增范围预设、自定义 color/opacity/hollow 与多实例渐变隔离", () => {
+  const objects = [
+    { id: "r1", kind: "shape", shape: "rect", width: 100, height: 60, color: "#fc972b", opacity: 40 },
+    { id: "a1", kind: "shape", shape: "arc", innerRadius: 30, outerRadius: 70, angle: 120, color: "#00d5e8", hollow: true },
+    { id: "p1", kind: "shape", shape: "polygon", radius: 50, sides: 6, color: "#8b57fa", opacity: 35 },
+    { id: "t1", kind: "shape", shape: "triangle", width: 80, height: 60, right: true, color: "#00e622" },
+    { id: "s1", kind: "shape", shape: "stack", radius: 55, count: 1, color: "#ffc800", opacity: 40 },
+    { id: "s2", kind: "shape", shape: "stack", radius: 55, count: 4, color: "#fc972b", opacity: 40 },
+    { id: "ls1", kind: "shape", shape: "line-stack", width: 60, height: 120, color: "#fc972b", opacity: 35 },
+    { id: "kb1", kind: "shape", shape: "knockback", radius: 80, color: "#fc972b", opacity: 35 },
+    { id: "lkb1", kind: "shape", shape: "line-knockback", width: 100, height: 100, color: "#fc972b", opacity: 35 },
+    { id: "lka1", kind: "shape", shape: "line-knock-away", width: 120, height: 90, color: "#fc972b", opacity: 35 },
+    { id: "px1", kind: "shape", shape: "proximity", radius: 90, color: "#bae3ff", opacity: 45 },
+    { id: "px2", kind: "shape", shape: "proximity", radius: 70, color: "#f269ff", opacity: 45 },
+    { id: "tw1", kind: "shape", shape: "tower", radius: 36, count: 2, color: "#bae3ff", opacity: 40 },
+    { id: "ey1", kind: "shape", shape: "eye", radius: 24, color: "#ff0000", opacity: 90 },
+    { id: "ey2", kind: "shape", shape: "eye", radius: 24, invert: true, color: "#bf00ff", opacity: 90 },
+    { id: "ex1", kind: "shape", shape: "exaflare", radius: 30, length: 4, spacing: 55, color: "#fc972b", opacity: 35 },
+    { id: "sb1", kind: "shape", shape: "starburst", radius: 90, spokes: 7, spokeWidth: 20, color: "#fc972b", opacity: 35 },
+    { id: "rcw", kind: "shape", shape: "rotate", radius: 28, direction: "cw", color: "#fc972b", opacity: 50 },
+    { id: "rccw", kind: "shape", shape: "rotate", radius: 28, direction: "ccw", color: "#0066ff", opacity: 50 },
+  ] as const;
+
+  const states = Object.fromEntries(
+    objects.map((o, i) => [o.id, { x: 100 + (i % 5) * 90, y: 100 + Math.floor(i / 5) * 90, rotation: 30 }]),
+  );
+
+  const scene = parseScene({
+    version: SCENE_VERSION,
+    arena: { width: 600, height: 600 },
+    objects,
+    keyframes: [{ id: "k0", atMs: 0, states }],
+  });
+
+  const svg = renderSceneSvg(scene, 0);
+  assert.doesNotMatch(svg, /NaN|undefined/);
+  for (const obj of objects) {
+    assert.match(svg, new RegExp(`data-id="${obj.id}"`), `缺少 ${obj.id}`);
+    const local = renderObjectLocalSvg(scene.objects.find((item) => item.id === obj.id)!);
+    assert.ok(local.rotatableSvg.length > 0 || local.uprightSvg.length > 0, `${obj.id} 本地 SVG 为空`);
+    assert.doesNotMatch(local.rotatableSvg + local.uprightSvg, /NaN|undefined/);
+  }
+  // 空心扇环 fill-opacity 为 0
+  assert.match(svg, /data-id="a1"[\s\S]*?fill-opacity="0"/);
+  // 同画布多个渐变对象各自拥有独立 ID
+  assert.match(svg, /id="xg-prox-px1"/);
+  assert.match(svg, /id="xg-prox-px2"/);
+  assert.match(svg, /id="xg-eye-ey1"/);
+  assert.match(svg, /id="xg-eye-ey2"/);
+  // 面向视线渲染问号
+  assert.match(svg, /data-id="ey2"[\s\S]*?>\?<\/text>/);
+  // 旋转与非旋转分离
+  assert.ok(renderObjectLocalSvg(scene.objects.find((item) => item.id === "r1")!).rotatableSvg.length > 0);
+  assert.equal(renderObjectLocalSvg(scene.objects.find((item) => item.id === "s1")!).rotatableSvg, "");
+});

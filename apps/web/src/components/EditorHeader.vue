@@ -2,6 +2,7 @@
 import { nextTick, ref, watch } from "vue";
 import UiIcon from "./UiIcon.vue";
 import BrandLink from "./BrandLink.vue";
+import ExportDialog from "./ExportDialog.vue";
 import SceneFilePanel from "./SceneFilePanel.vue";
 import { useEditorContext } from "../composables/editorContext";
 import { formatShortcut } from "../composables/useContextMenu";
@@ -37,6 +38,7 @@ const shortcutGroups = [
       ["Mod+C / Mod+V", "复制 / 粘贴当前站位（支持跨帧）"],
       ["Mod+D", "复制所选对象"],
       ["Mod+Shift+H", "本帧隐藏 / 显示所选对象"],
+      ["Mod+Shift+L", "锁定 / 解锁所选对象（防误触）"],
       ["Mod+[ / Mod+]", "下移 / 上移一层（加 Shift 置底 / 置顶）"],
       ["方向键", "微调位置，按住 Shift 移动 10 单位"],
       ["Delete", "删除选中途经点或主选对象"],
@@ -75,11 +77,15 @@ const {
   copyNotice,
   helpOpen,
   floatingPanels,
+  grid,
+  playback,
   onTitleChange,
   onNameChange,
   copyText,
   copyAgentPrompt,
 } = editor;
+
+const exportOpen = ref(false);
 
 const titles = {
   open: "打开场景", new: "新建协作场景", create: "将草稿转为协作场景",
@@ -135,7 +141,7 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
     <div class="tools">
       <button class="btn flat" title="新建协作场景" aria-label="新建场景" @click="show('new')"><UiIcon name="new" /><span>新建</span></button>
       <button class="btn flat" title="打开链接、导入 JSON 或查看最近场景" aria-label="打开场景" @click="show('open')"><UiIcon name="open" /><span>打开</span></button>
-      <button class="btn flat" title="下载当前草稿 JSON" aria-label="导出 JSON" @click="downloadDraft"><UiIcon name="download" /><span>导出</span></button>
+      <button class="btn flat" title="导出 GIF / PNG / JSON" aria-label="导出" :disabled="!scene" @click="exportOpen = true"><UiIcon name="download" /><span>导出</span></button>
       <i class="divider"></i>
       <button class="btn flat icon" :disabled="!canUndo" title="撤销 Ctrl/⌘ + Z" aria-label="撤销" @click="doUndo"><UiIcon name="undo" /></button>
       <button class="btn flat icon" :disabled="!canRedo" title="重做 Ctrl/⌘ + Shift + Z" aria-label="重做" @click="doRedo"><UiIcon name="redo" /></button>
@@ -266,6 +272,17 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
       </template>
     </section>
   </dialog>
+
+  <ExportDialog
+    v-if="scene"
+    :open="exportOpen"
+    :scene="scene"
+    :initial-time-ms="playback.playheadMs.value"
+    :initial-show-grid="grid"
+    :allow-json="true"
+    :on-download-json="downloadDraft"
+    @close="exportOpen = false"
+  />
 </template>
 
 <style scoped>

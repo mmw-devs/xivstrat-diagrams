@@ -140,7 +140,14 @@ onBeforeUnmount(() => {
   stop();
 });
 
-defineExpose({ focus: () => rootRef.value?.focus({ preventScroll: true }), togglePlay, jumpToStep, activeStepIndex });
+defineExpose({
+  focus: () => rootRef.value?.focus({ preventScroll: true }),
+  togglePlay,
+  jumpToStep,
+  activeStepIndex,
+  timeMs,
+  trailMode,
+});
 </script>
 
 <template>

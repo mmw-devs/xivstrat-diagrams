@@ -1,7 +1,7 @@
 import type { Point, ShapeObject } from "@xivstrat/diagram-core";
 import { clamp, round1 } from "./composables/utils";
 
-export type ResizeHandleKind = "radius" | "innerRadius" | "outerRadius" | "length";
+export type ResizeHandleKind = "radius" | "innerRadius" | "outerRadius" | "length" | "width" | "height";
 
 /** 0° 朝正上方、顺时针为正，与核心 Pose.rotation 语义一致。 */
 export function rotationFromPoint(center: Point, pointer: Point, snap15 = false): number {
@@ -32,18 +32,33 @@ export function computeShapeResize(
   handle: ResizeHandleKind,
   center: Point,
   pointer: Point,
+  rotationDeg = 0,
 ): Record<string, number> | null {
   const dist = Math.hypot(pointer[0] - center[0], pointer[1] - center[1]);
   if (!Number.isFinite(dist)) return null;
 
+  const rad = (rotationDeg * Math.PI) / 180;
+  const dx = pointer[0] - center[0];
+  const dy = pointer[1] - center[1];
+  const localX = dx * Math.cos(rad) + dy * Math.sin(rad);
+  const localY = -dx * Math.sin(rad) + dy * Math.cos(rad);
+
   switch (object.shape) {
     case "circle":
-      if (handle !== "radius") return null;
-      return { radius: Math.max(5, round1(dist)) };
     case "sector":
+    case "polygon":
+    case "stack":
+    case "knockback":
+    case "proximity":
+    case "tower":
+    case "eye":
+    case "exaflare":
+    case "starburst":
+    case "rotate":
       if (handle !== "radius") return null;
       return { radius: Math.max(5, round1(dist)) };
     case "ring":
+    case "arc":
       if (handle === "outerRadius") {
         return { outerRadius: Math.max(round1(object.innerRadius + 2), round1(dist)) };
       }
@@ -55,5 +70,17 @@ export function computeShapeResize(
     case "line":
       if (handle !== "length") return null;
       return { length: Math.max(10, round1(dist * 2)) };
+    case "rect":
+    case "triangle":
+    case "line-stack":
+    case "line-knockback":
+    case "line-knock-away":
+      if (handle === "width") {
+        return { width: Math.max(10, round1(Math.abs(localX) * 2)) };
+      }
+      if (handle === "height") {
+        return { height: Math.max(10, round1(Math.abs(localY) * 2)) };
+      }
+      return null;
   }
 }

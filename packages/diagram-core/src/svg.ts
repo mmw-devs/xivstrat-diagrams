@@ -7,6 +7,12 @@ import type {
   Tone,
 } from "./schema.ts";
 import { sampleScene, type Pose, type SampledFrame } from "./sample.ts";
+import {
+  isRotatableShape,
+  renderExtendedShapeLocal,
+  resolveShapePaint,
+  type ShapePaint,
+} from "./shapeSvg.ts";
 
 interface ToneStyle {
   fill: string;
@@ -35,6 +41,16 @@ export interface RenderOptions {
    */
   roleIconUrls?: (role: string) => readonly string[] | undefined;
   ariaLabel?: string;
+  /**
+   * 画布背景模式：default 输出默认浅底矩形与背景图；
+   * transparent 仅输出前景对象，供前端 Canvas 三层合成与 GIF/PNG 导出复用。
+   */
+  background?: "default" | "transparent";
+  /**
+   * 表面配色模式：light（缺省）输出原生高可读样式；
+   * dark 注入深色底板适用的反白文字描边、图标轻投影与高亮范围描边。
+   */
+  surface?: "light" | "dark";
 }
 
 export interface RenderResult {
@@ -63,19 +79,28 @@ export function renderFrameSvg(
 ): string {
   const { width, height } = scene.arena;
   const ariaLabel = options.ariaLabel ?? scene.title ?? "站位图";
+  const background = options.background ?? "default";
+  const surface = options.surface ?? "light";
   const parts: string[] = [];
   parts.push(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${num(width)} ${num(height)}" role="img" aria-label="${esc(ariaLabel)}" style="font-family:'Noto Sans SC','Microsoft YaHei',sans-serif">`,
   );
-  parts.push(`<rect x="0" y="0" width="${num(width)}" height="${num(height)}" fill="#f8fafc"/>`);
+  if (surface === "dark") {
+    parts.push(
+      `<style>g image{filter:drop-shadow(0 2px 2px #150a0ab3)}text:not([paint-order]){font-weight:700}text[paint-order]{fill:#fff9eb;stroke:#281f1a;font-size:14px;stroke-width:4px}g>[stroke="#b91c1c"]{fill:#ff5228;fill-opacity:.33;stroke:#ff9560;stroke-width:2}g>[stroke="#b45309"]{stroke:#ffcf60}g>[stroke="#1d4ed8"]{stroke:#7edaff}</style>`,
+    );
+  }
+  if (background === "default") {
+    parts.push(`<rect x="0" y="0" width="${num(width)}" height="${num(height)}" fill="#f8fafc"/>`);
 
-  const backgroundAsset = scene.arena.background?.assetId;
-  if (backgroundAsset && options.assetUrl) {
-    const url = options.assetUrl(backgroundAsset);
-    if (url) {
-      parts.push(
-        `<image href="${esc(url)}" x="0" y="0" width="${num(width)}" height="${num(height)}" preserveAspectRatio="xMidYMid slice"/>`,
-      );
+    const backgroundAsset = scene.arena.background?.assetId;
+    if (backgroundAsset && options.assetUrl) {
+      const url = options.assetUrl(backgroundAsset);
+      if (url) {
+        parts.push(
+          `<image href="${esc(url)}" x="0" y="0" width="${num(width)}" height="${num(height)}" preserveAspectRatio="xMidYMid slice"/>`,
+        );
+      }
     }
   }
 
@@ -118,16 +143,19 @@ export function renderObjectLocalSvg(
     return { rotatableSvg: "", uprightSvg: renderLabel(object, ORIGIN_POSE) };
   }
   const style = TONE_STYLES[object.tone ?? "danger"];
-  const body = renderShapeBody(object, ORIGIN_POSE, style);
+  const paint = resolveShapePaint(object, style);
+  const body = isLegacyShape(object)
+    ? renderShapeBody(object, ORIGIN_POSE, paint)
+    : renderExtendedShapeLocal(object, paint);
   const label = object.label
     ? textElement(object.label, 0, 0, {
         size: 12,
-        fill: style.stroke,
+        fill: paint.hasCustomStyle ? paint.baseColor : style.stroke,
         weight: 700,
         halo: true,
       })
     : "";
-  if (object.shape === "sector" || object.shape === "line") {
+  if (isRotatableShape(object.shape)) {
     return { rotatableSvg: body, uprightSvg: label };
   }
   return { rotatableSvg: "", uprightSvg: `${body}${label}` };
@@ -229,13 +257,31 @@ function renderLabel(object: LabelObject, pose: Pose): string {
     : body;
 }
 
+function isLegacyShape(
+  object: ShapeObject,
+): object is Extract<ShapeObject, { shape: "circle" | "ring" | "sector" | "line" }> {
+  return (
+    object.shape === "circle" ||
+    object.shape === "ring" ||
+    object.shape === "sector" ||
+    object.shape === "line"
+  );
+}
+
 function renderShape(object: ShapeObject, pose: Pose): string {
   const style = TONE_STYLES[object.tone ?? "danger"];
-  const body = renderShapeBody(object, pose, style);
+  const paint = resolveShapePaint(object, style);
+  let body: string;
+  if (isLegacyShape(object)) {
+    body = renderShapeBody(object, pose, paint);
+  } else {
+    const rot = isRotatableShape(object.shape) && pose.rotation ? ` rotate(${num(pose.rotation)})` : "";
+    body = `<g transform="translate(${num(pose.x)} ${num(pose.y)})${rot}">${renderExtendedShapeLocal(object, paint)}</g>`;
+  }
   const label = object.label
     ? textElement(object.label, pose.x, pose.y, {
         size: 12,
-        fill: style.stroke,
+        fill: paint.hasCustomStyle ? paint.baseColor : style.stroke,
         weight: 700,
         halo: true,
       })
@@ -243,9 +289,15 @@ function renderShape(object: ShapeObject, pose: Pose): string {
   return `${body}${label}`;
 }
 
-function renderShapeBody(object: ShapeObject, pose: Pose, style: ToneStyle): string {
+function renderShapeBody(
+  object: Extract<ShapeObject, { shape: "circle" | "ring" | "sector" | "line" }>,
+  pose: Pose,
+  paintStyle: ShapePaint,
+): string {
   const { x, y, rotation } = pose;
-  const paint = `fill="${style.fill}" fill-opacity="${style.fillOpacity}" stroke="${style.stroke}" stroke-width="1.5"`;
+  const strokeOp =
+    paintStyle.strokeOpacity < 1 ? ` stroke-opacity="${num(paintStyle.strokeOpacity)}"` : "";
+  const paint = `fill="${paintStyle.fill}" fill-opacity="${num(paintStyle.fillOpacity)}" stroke="${paintStyle.stroke}" stroke-width="${num(paintStyle.strokeWidth)}"${strokeOp}`;
   switch (object.shape) {
     case "circle":
       return `<circle cx="${num(x)}" cy="${num(y)}" r="${num(object.radius)}" ${paint}/>`;
@@ -286,7 +338,7 @@ function renderShapeBody(object: ShapeObject, pose: Pose, style: ToneStyle): str
         const baseX = x + dirX * (halfLength - 4);
         const baseY = y + dirY * (halfLength - 4);
         const width = 6;
-        body += `<polygon points="${num(tipX)},${num(tipY)} ${num(baseX + perpX * width)},${num(baseY + perpY * width)} ${num(baseX - perpX * width)},${num(baseY - perpY * width)}" fill="${style.stroke}"/>`;
+        body += `<polygon points="${num(tipX)},${num(tipY)} ${num(baseX + perpX * width)},${num(baseY + perpY * width)} ${num(baseX - perpX * width)},${num(baseY - perpY * width)}" fill="${paintStyle.stroke}"/>`;
       }
       return body;
     }

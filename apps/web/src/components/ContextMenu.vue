@@ -1,19 +1,100 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { resolveActorIconUrls } from "../assets";
 import { useEditorContext } from "../composables/editorContext";
-import { formatShortcut, type ContextMenuEntry } from "../composables/useContextMenu";
+import { formatShortcut, type ContextMenuEntry, type ContextMenuSearchOption } from "../composables/useContextMenu";
+import ShapePresetIcon from "./ShapePresetIcon.vue";
+import UiIcon from "./UiIcon.vue";
+
+type SearchEntry = Extract<ContextMenuEntry, { type: "search" }>;
 
 const { contextMenu } = useEditorContext();
 const state = contextMenu.state;
 
 const menuRef = ref<HTMLElement | null>(null);
+const searchInputRef = ref<HTMLInputElement | HTMLInputElement[] | null>(null);
 const pos = ref({ left: 0, top: 0 });
 const activeIndex = ref(-1);
 const openSubIndex = ref(-1);
 const subFlipX = ref(false);
 const subShiftY = ref(0);
+const searchQuery = ref("");
+const searchActiveIndex = ref(0);
 
 const items = computed(() => state.value.items);
+
+function getSearchResults(entry: SearchEntry): ContextMenuSearchOption[] {
+  if (!searchQuery.value.trim()) return [];
+  return entry.search(searchQuery.value);
+}
+
+function getSearchInputEl(): HTMLInputElement | null {
+  const raw = searchInputRef.value;
+  return Array.isArray(raw) ? (raw[0] ?? null) : raw;
+}
+
+async function selectSearchOption(entry: SearchEntry, key: string): Promise<void> {
+  if (entry.disabled) return;
+  contextMenu.closeMenu();
+  await entry.onSelect(key);
+}
+
+function clearSearchQuery(): void {
+  searchQuery.value = "";
+  searchActiveIndex.value = 0;
+  void nextTick(() => getSearchInputEl()?.focus({ preventScroll: true }));
+}
+
+function onSearchKeydown(event: KeyboardEvent, entry: SearchEntry): void {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    contextMenu.closeMenu();
+    return;
+  }
+  const results = getSearchResults(entry);
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (results.length > 0) {
+      searchActiveIndex.value = (searchActiveIndex.value + 1) % results.length;
+      void nextTick(() => {
+        menuRef.value
+          ?.querySelector<HTMLElement>(`[data-cm-search-idx="${searchActiveIndex.value}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+      });
+    } else if (!searchQuery.value.trim()) {
+      (event.target as HTMLElement | null)?.blur();
+      moveFocus(1);
+    }
+    return;
+  }
+  if (event.key === "ArrowUp") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (results.length > 0) {
+      searchActiveIndex.value = (searchActiveIndex.value - 1 + results.length) % results.length;
+      void nextTick(() => {
+        menuRef.value
+          ?.querySelector<HTMLElement>(`[data-cm-search-idx="${searchActiveIndex.value}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+      });
+    } else if (!searchQuery.value.trim()) {
+      (event.target as HTMLElement | null)?.blur();
+      moveFocus(-1);
+    }
+    return;
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    event.stopPropagation();
+    const chosen = results[searchActiveIndex.value] ?? results[0];
+    if (chosen) {
+      void selectSearchOption(entry, chosen.key);
+    }
+  }
+}
 
 function isActionable(entry: ContextMenuEntry | undefined): entry is Extract<ContextMenuEntry, { type: "item" }> {
   return !!entry && entry.type === "item" && !entry.disabled;
@@ -104,7 +185,21 @@ function onGlobalPointerDown(event: PointerEvent): void {
 
 function onGlobalKeydown(event: KeyboardEvent): void {
   if (!state.value.open) return;
-  if (event.key === "ArrowDown") {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest(".cm-search-box")) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      contextMenu.closeMenu();
+    }
+    return;
+  }
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    contextMenu.closeMenu();
+  } else if (event.key === "ArrowDown") {
     event.preventDefault();
     event.stopPropagation();
     moveFocus(1);
@@ -148,6 +243,13 @@ function close(): void {
   if (state.value.open) contextMenu.closeMenu();
 }
 
+watch(searchQuery, () => {
+  searchActiveIndex.value = 0;
+  if (state.value.open) {
+    void nextTick(() => clampMainPosition());
+  }
+});
+
 watch(
   () => [state.value.open, state.value.x, state.value.y, state.value.items] as const,
   async ([open]) => {
@@ -155,10 +257,15 @@ watch(
     openSubIndex.value = -1;
     subFlipX.value = false;
     subShiftY.value = 0;
+    searchQuery.value = "";
+    searchActiveIndex.value = 0;
     if (!open) return;
     pos.value = { left: state.value.x, top: state.value.y };
     await nextTick();
     clampMainPosition();
+    if (items.value.some((entry) => entry.type === "search" && entry.autoFocus && !entry.disabled)) {
+      getSearchInputEl()?.focus({ preventScroll: true });
+    }
   },
 );
 
@@ -187,9 +294,74 @@ onBeforeUnmount(() => {
       :style="{ left: pos.left + 'px', top: pos.top + 'px' }"
       @contextmenu.prevent
     >
-      <template v-for="(entry, index) in items" :key="entry.type === 'item' ? entry.id : `${entry.type}-${index}`">
+      <template v-for="(entry, index) in items" :key="entry.type === 'item' || entry.type === 'search' ? entry.id : `${entry.type}-${index}`">
         <div v-if="entry.type === 'separator'" class="cm-sep" role="separator"></div>
         <div v-else-if="entry.type === 'header'" class="cm-header">{{ entry.label }}</div>
+        <div v-else-if="entry.type === 'search'" class="cm-search-box" @pointerdown.stop>
+          <div class="cm-search-input-wrap" :class="{ disabled: entry.disabled }">
+            <UiIcon name="plus" :size="13" class="cm-search-plus" />
+            <input
+              ref="searchInputRef"
+              v-model="searchQuery"
+              type="search"
+              class="cm-search-input"
+              :placeholder="entry.placeholder"
+              :aria-label="entry.placeholder"
+              :disabled="entry.disabled"
+              autocomplete="off"
+              @keydown="onSearchKeydown($event, entry)"
+            />
+            <button
+              v-if="searchQuery"
+              type="button"
+              class="cm-search-clear"
+              aria-label="清空搜索"
+              @click="clearSearchQuery"
+            >
+              ×
+            </button>
+            <span v-else class="cm-search-kbd" aria-hidden="true">↵</span>
+          </div>
+          <template v-if="searchQuery.trim()">
+            <div v-if="getSearchResults(entry).length" class="cm-search-results" role="listbox">
+              <button
+                v-for="(opt, optIdx) in getSearchResults(entry)"
+                :key="opt.key"
+                type="button"
+                role="option"
+                class="cm-search-option"
+                :class="{ active: optIdx === searchActiveIndex }"
+                :aria-selected="optIdx === searchActiveIndex"
+                :data-cm-search-idx="optIdx"
+                :disabled="entry.disabled"
+                @mouseenter="searchActiveIndex = optIdx"
+                @click="selectSearchOption(entry, opt.key)"
+              >
+                <img
+                  v-if="!opt.glyph && !opt.shapePreset && resolveActorIconUrls(opt.key)?.[0]"
+                  class="cm-search-icon"
+                  :src="resolveActorIconUrls(opt.key)?.[0]"
+                  alt=""
+                  draggable="false"
+                />
+                <ShapePresetIcon v-else-if="opt.shapePreset" :preset-key="opt.key" :size="16" class="cm-search-icon" />
+                <svg v-else-if="opt.glyph === 'waymark'" class="cm-search-icon" viewBox="0 0 40 40" aria-hidden="true">
+                  <path d="M20 7 L33 20 L20 33 L7 20 Z" fill="#f59e0b" stroke="#b45309" stroke-width="2" stroke-linejoin="round" />
+                </svg>
+                <svg v-else-if="opt.glyph === 'marker'" class="cm-search-icon" viewBox="0 0 40 40" aria-hidden="true">
+                  <circle cx="20" cy="20" r="7" fill="#f59e0b" />
+                </svg>
+                <svg v-else-if="opt.glyph === 'text'" class="cm-search-icon" viewBox="0 0 40 40" aria-hidden="true">
+                  <text x="20" y="27" text-anchor="middle" font-size="26" font-family="Georgia, serif" font-weight="600" fill="#454155">T</text>
+                </svg>
+                <span class="cm-search-label">{{ opt.label }}</span>
+                <span class="cm-search-cat">{{ opt.category }}</span>
+                <span v-if="optIdx === searchActiveIndex" class="cm-search-enter" aria-hidden="true">↵</span>
+              </button>
+            </div>
+            <div v-else class="cm-search-empty">未找到匹配素材</div>
+          </template>
+        </div>
         <div
           v-else
           :data-cm-idx="index"
@@ -228,7 +400,7 @@ onBeforeUnmount(() => {
               <div v-if="sub.type === 'separator'" class="cm-sep" role="separator"></div>
               <div v-else-if="sub.type === 'header'" class="cm-header">{{ sub.label }}</div>
               <button
-                v-else
+                v-else-if="sub.type === 'item'"
                 type="button"
                 class="cm-item"
                 role="menuitem"
@@ -252,8 +424,8 @@ onBeforeUnmount(() => {
 .cm-panel {
   position: fixed;
   z-index: 9000;
-  min-width: 196px;
-  max-width: 280px;
+  min-width: 204px;
+  max-width: 272px;
   padding: 5px;
   background: var(--paper-bg-strong);
   backdrop-filter: var(--paper-blur);
@@ -351,5 +523,163 @@ onBeforeUnmount(() => {
 .cm-submenu.flip-x {
   left: auto;
   right: calc(100% - 2px);
+}
+.cm-search-box {
+  padding: 2px 2px 1px;
+}
+.cm-search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 29px;
+  padding: 0 6px 0 8px;
+  border: 1px solid rgba(164, 152, 134, 0.24);
+  border-radius: 7px;
+  background: rgba(60, 50, 41, 0.045);
+  transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.cm-search-input-wrap:focus-within {
+  background: rgba(255, 254, 249, 0.92);
+  border-color: rgba(15, 118, 110, 0.46);
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.1);
+}
+.cm-search-input-wrap.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.cm-search-plus {
+  color: var(--muted);
+  flex: none;
+  transition: color 0.12s;
+}
+.cm-search-input-wrap:focus-within .cm-search-plus {
+  color: var(--accent);
+}
+.cm-search-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.cm-search-input::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
+}
+.cm-search-input:focus,
+.cm-search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.cm-search-input:disabled {
+  cursor: not-allowed;
+}
+.cm-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+.cm-search-kbd {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(60, 50, 41, 0.06);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.cm-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.cm-search-clear:hover {
+  background: rgba(60, 50, 41, 0.08);
+  color: var(--text);
+}
+.cm-search-results {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--paper-border);
+  max-height: 204px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.cm-search-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.cm-search-option.active,
+.cm-search-option:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.cm-search-option:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.cm-search-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex: none;
+}
+.cm-search-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-search-cat {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cm-search-enter {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(15, 118, 110, 0.12);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--accent-strong);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.cm-search-empty {
+  margin-top: 5px;
+  padding: 8px 6px 4px;
+  border-top: 1px dashed var(--paper-border);
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
 }
 </style>

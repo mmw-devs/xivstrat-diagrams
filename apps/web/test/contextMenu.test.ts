@@ -112,21 +112,37 @@ test("五大右键菜单构造器：单选/多选对象、画布空白、时间�
     renamed = true;
   });
   assert.ok(findItem(groupMenu, "select-group"));
+  assert.ok(findItem(groupMenu, "toggle-group-lock"));
   assert.ok(findItem(groupMenu, "toggle-group-visible"));
   findItem(groupMenu, "rename-group")?.action?.();
   assert.equal(renamed, true);
   editor.selectObject(ids[0]!);
   const memberMenu = buildObjectContextMenu(editor, ids[0]!);
   assert.ok(findItem(memberMenu, "select-group"));
+  assert.ok(findItem(memberMenu, "toggle-lock"));
   assert.ok(findItem(memberMenu, "ungroup-selected"));
+  // 锁定后删除/路径/层级菜单项禁用
+  editor.toggleObjectLock(ids[0]!);
+  await nextTick();
+  const lockedMenu = buildObjectContextMenu(editor, ids[0]!);
+  assert.equal(findItem(lockedMenu, "toggle-lock")?.label, "解锁对象");
+  assert.equal(findItem(lockedMenu, "delete-obj")?.disabled, true);
+  assert.equal(findItem(lockedMenu, "edit-path")?.disabled, true);
+  assert.equal(findItem(lockedMenu, "layer")?.disabled, true);
+  editor.toggleObjectLock(ids[0]!);
+  await nextTick();
   findItem(groupMenu, "ungroup-all")?.action?.();
   await nextTick();
   assert.equal(editor.objects.value.find((o) => o.id === ids[0])?.group, undefined);
 
-  // 3) 画布空白菜单添加对象到指定坐标
+  // 3) 画布空白菜单通过搜索条目添加对象到指定坐标
   const objCountBefore = editor.objects.value.length;
   const blankMenu = buildCanvasBlankContextMenu(editor, [120, 140]);
-  await findItem(blankMenu, "add-circle")?.action?.();
+  const addHere = blankMenu.find((entry) => entry.type === "search" && entry.id === "add-here");
+  assert.ok(addHere && addHere.type === "search");
+  const matches = addHere.search("圆");
+  assert.equal(matches[0]?.key, "circle");
+  await addHere.onSelect(matches[0]!.key);
   await nextTick();
   assert.equal(editor.objects.value.length, objCountBefore + 1);
   assert.equal(editor.activePose.value?.x, 120);

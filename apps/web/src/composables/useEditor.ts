@@ -9,6 +9,7 @@ import { useCanvasDrag } from "./useCanvasDrag";
 import { usePathEditor } from "./usePathEditor";
 import { useContextMenu } from "./useContextMenu";
 import { useFloatingPanels } from "./useFloatingPanels";
+import { useAssetDrag } from "./useAssetDrag";
 import { round1 } from "./utils";
 
 export function useEditor(id: string) {
@@ -26,6 +27,16 @@ export function useEditor(id: string) {
     inspectorDismissed.value = false;
   });
   const path = usePathEditor(room, selection, canvasMode);
+  const assetDrag = useAssetDrag({
+    scene: room.scene,
+    structureBusy: room.structureBusy,
+    shouldSnap: drag.shouldSnap,
+    addObjectAt: actions.addObjectAt,
+    pausePlayback: () => {
+      if (playback.playing.value) playback.pause();
+    },
+    closeContextMenu: contextMenu.closeMenu,
+  });
   let spacePressed = false;
 
   function openObjectInspector(): void {
@@ -76,8 +87,17 @@ export function useEditor(id: string) {
 
     if (typeof document !== "undefined" && document.querySelector("dialog[open]")) return;
 
+    if (event.key === "Enter" && !mod && !event.altKey && actions.pendingDelete.value) {
+      event.preventDefault();
+      void actions.confirmDelete();
+      return;
+    }
+
     if (event.key === "Escape") {
-      if (contextMenu.state.value.open) {
+      if (assetDrag.state.value.active) {
+        assetDrag.cancelDrag();
+        event.preventDefault();
+      } else if (contextMenu.state.value.open) {
         contextMenu.closeMenu();
         event.preventDefault();
       } else if (modeKind === "preview") {
@@ -218,6 +238,11 @@ export function useEditor(id: string) {
         actions.toggleSelectedVisibility();
         return;
       }
+      if (event.shiftKey && key === "l") {
+        event.preventDefault();
+        actions.toggleSelectedLock();
+        return;
+      }
       if (key === "g") {
         event.preventDefault();
         if (event.shiftKey) actions.ungroupSelectedObjects();
@@ -261,7 +286,7 @@ export function useEditor(id: string) {
     }
 
     if (event.key === "Delete" || event.key === "Backspace") {
-      if (selection.selectedObject.value && !actions.pendingDelete.value) {
+      if (selection.selectedObject.value && !selection.selectedObject.value.locked && !actions.pendingDelete.value) {
         event.preventDefault();
         actions.removeSelectedObject();
       }
@@ -322,6 +347,7 @@ export function useEditor(id: string) {
     playback,
     contextMenu,
     floatingPanels,
+    assetDrag,
     inspectorDismissed,
     openObjectInspector,
     helpOpen,

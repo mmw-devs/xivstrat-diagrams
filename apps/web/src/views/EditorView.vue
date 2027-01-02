@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { navigate } from "../navigation";
 import { editorKey } from "../composables/editorContext";
 import { useEditor } from "../composables/useEditor";
@@ -25,8 +25,10 @@ const tabs = [
 type Tab = (typeof tabs)[number]["id"];
 const active = ref<Tab>("canvas");
 const focused = ref(false);
-const confirmDialog = ref<HTMLDialogElement>();
+const deletePopoverRef = ref<HTMLElement>();
 const workspaceRef = ref<HTMLElement>();
+const lastPointer = ref<{ x: number; y: number; at: number } | null>(null);
+const deletePopoverAnchor = ref<{ x: number; y: number } | null>(null);
 
 const {
   objects,
@@ -50,18 +52,58 @@ function onWindowResize(): void {
   floatingPanels.reclampAllPanels(workspaceRef.value ?? null);
 }
 
+function recordLastPointer(event: PointerEvent): void {
+  if (event.button === 0 || event.button === 2) {
+    lastPointer.value = { x: event.clientX, y: event.clientY, at: Date.now() };
+  }
+}
+
+function onDeleteOutsidePointerDown(event: PointerEvent): void {
+  if (!pendingDelete.value) return;
+  const target = event.target as Node | null;
+  if (target && deletePopoverRef.value?.contains(target)) return;
+  cancelDelete();
+}
+
+const deletePopoverStyle = computed(() => {
+  const anchor = deletePopoverAnchor.value;
+  if (!anchor) {
+    return { left: "50%", top: "120px", transform: "translateX(-50%)" };
+  }
+  const width = 292;
+  const height = 96;
+  const margin = 12;
+  const maxX = Math.max(margin, window.innerWidth - width - margin);
+  const maxY = Math.max(margin, window.innerHeight - height - margin);
+  const left = Math.round(Math.max(margin, Math.min(maxX, anchor.x - width / 2)));
+  const top = Math.round(Math.max(margin, Math.min(maxY, anchor.y + 12)));
+  return { left: `${left}px`, top: `${top}px` };
+});
+
 onMounted(() => {
   window.addEventListener("resize", onWindowResize);
+  window.addEventListener("pointerdown", recordLastPointer, true);
+  window.addEventListener("pointerdown", onDeleteOutsidePointerDown, true);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", onWindowResize);
+  window.removeEventListener("pointerdown", recordLastPointer, true);
+  window.removeEventListener("pointerdown", onDeleteOutsidePointerDown, true);
 });
 
 watch(pendingDelete, (pending) => {
-  if (pending) confirmDialog.value?.showModal();
-  else confirmDialog.value?.close();
-}, { flush: "post" });
+  if (!pending) {
+    deletePopoverAnchor.value = null;
+    return;
+  }
+  const recent = lastPointer.value;
+  if (recent && Date.now() - recent.at < 8000) {
+    deletePopoverAnchor.value = { x: recent.x, y: recent.y };
+  } else {
+    deletePopoverAnchor.value = null;
+  }
+});
 
 watch(active, (tab) => {
   if (tab !== "canvas" && window.matchMedia("(max-width: 920px)").matches) editor.path.finish();
@@ -174,7 +216,11 @@ watch(() => editor.path.editing, (editing) => {
             <ObjectListPanel />
           </div>
         </aside>
-        <aside class="mobile-props-panel glass-surface" aria-label="对象属性">
+        <aside
+          class="mobile-props-panel glass-surface"
+          :class="{ 'is-locked': !!editor.selectedObject.value?.locked }"
+          aria-label="对象属性"
+        >
           <div class="side-panel-scroll inspector">
             <ObjectPropertiesPanel v-if="selectedObjectId" />
             <div v-else class="empty muted">
@@ -189,14 +235,24 @@ watch(() => editor.path.editing, (editing) => {
           <UiIcon :name="tab.icon" />{{ tab.label }}
         </button>
       </nav>
-      <dialog ref="confirmDialog" @cancel="cancelDelete" aria-labelledby="delete-title">
-        <h2 id="delete-title">删除「{{ pendingDelete?.label }}」？</h2>
-        <p class="muted">此操作无法撤销{{ editor.localMode ? '。' : '，也会影响其他协作者。' }}</p>
-        <div class="row">
-          <button class="btn" autofocus @click="cancelDelete">取消</button>
-          <button class="btn danger" @click="confirmDelete">确认删除</button>
+      <div
+        v-if="pendingDelete"
+        ref="deletePopoverRef"
+        class="delete-confirm-popover glass-surface"
+        :style="deletePopoverStyle"
+        role="alertdialog"
+        aria-labelledby="delete-title"
+        @pointerdown.stop
+      >
+        <div class="delete-confirm-head">
+          <strong id="delete-title">删除「{{ pendingDelete.label }}」？</strong>
+          <span class="muted delete-confirm-hint">不可撤销{{ editor.localMode ? "" : " · 影响协作者" }}</span>
         </div>
-      </dialog>
+        <div class="delete-confirm-actions">
+          <button class="btn small" type="button" @click="cancelDelete">取消 (Esc)</button>
+          <button class="btn small danger" type="button" @click="confirmDelete">确认删除 (Enter)</button>
+        </div>
+      </div>
       <ContextMenu />
     </template>
   </main>
@@ -228,10 +284,10 @@ watch(() => editor.path.editing, (editing) => {
   box-shadow: var(--paper-shadow-sm);
 }
 .editor-workspace {
-  --dock-left: clamp(232px, 18vw, 274px);
-  --dock-right: clamp(220px, 17vw, 260px);
+  --dock-left: var(--panel-width);
+  --dock-right: var(--panel-width);
   --dock-top: 62px;
-  --dock-bottom: 220px;
+  --dock-bottom: 186px;
   position: relative;
   flex: 1;
   min-height: 0;
@@ -247,6 +303,7 @@ watch(() => editor.path.editing, (editing) => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border-radius: var(--panel-radius);
 }
 .side-panel.is-collapsed .side-panel-scroll {
   display: none;
@@ -280,18 +337,18 @@ watch(() => editor.path.editing, (editing) => {
 .floating-panel-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: none;
-  height: 36px;
-  padding: 0 14px;
+  height: var(--panel-head-height);
+  padding: var(--panel-head-padding);
   border-bottom: 1px solid var(--paper-border);
   background: var(--paper-bg-soft);
 }
 .floating-panel-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted);
-  letter-spacing: 0.02em;
+  color: var(--text);
+  letter-spacing: 0.01em;
 }
 .side-panel-scroll {
   flex: 1;
@@ -315,21 +372,33 @@ watch(() => editor.path.editing, (editing) => {
 .empty { padding: 28px 10px 18px; text-align: center; }
 .empty-inspector { display: flex; flex-direction: column; gap: 12px; }
 .mobile-tabs { display: none; }
-dialog {
-  max-width: min(91vw, 440px);
-  border-radius: var(--paper-radius);
-  border: 1px solid var(--paper-border);
-  color: var(--text);
+.delete-confirm-popover {
+  position: fixed;
+  z-index: 60;
+  width: min(92vw, 292px);
+  padding: 10px 12px;
+  border-radius: 12px;
   background: var(--paper-bg-strong);
-  backdrop-filter: var(--paper-blur);
-  -webkit-backdrop-filter: var(--paper-blur);
-  box-shadow: var(--paper-shadow);
-  padding: 22px;
+  border-color: rgba(177, 48, 50, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.delete-confirm-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }
-dialog p { margin: 12px 0 20px; }
-dialog .row { justify-content: flex-end; }
-dialog::backdrop { background: rgba(39, 29, 24, 0.34); backdrop-filter: blur(2px); }
+.delete-confirm-hint {
+  font-size: 11px;
+}
+.delete-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
 @media (min-width: 921px) {
   .focused .side-panel { display: none; }
   .focused .editor-workspace { --dock-left: 0px; --dock-right: 0px; }
@@ -366,6 +435,10 @@ dialog::backdrop { background: rgba(39, 29, 24, 0.34); backdrop-filter: blur(2px
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+  .mobile-props-panel.is-locked {
+    border-color: rgba(217, 119, 6, 0.72);
+    box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.25), var(--paper-shadow);
   }
   .mobile-tabs {
     display: flex;

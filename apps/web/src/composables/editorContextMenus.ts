@@ -1,7 +1,11 @@
 import type { Point } from "@xivstrat/diagram-core";
+import { ACTOR_ROLE_OPTIONS } from "../assets";
+import { buildAssetCategories, searchAssetItems } from "../assetCatalog";
 import type { EditorContext } from "./useEditor";
 import type { ContextMenuEntry } from "./useContextMenu";
 import { objectDisplay } from "./editorLabels";
+
+const ASSET_CATEGORIES = buildAssetCategories(ACTOR_ROLE_OPTIONS);
 
 function formatSec(ms: number): string {
   return (ms / 1000).toFixed(2);
@@ -31,11 +35,13 @@ export function buildObjectContextMenu(
 
   const count = selectedObjectIds.value.length;
   const isMulti = count > 1;
+  const allLocked = editor.selectedObjects.value.length > 0 && editor.selectedObjects.value.every((item) => !!item.locked);
+  const targetLocked = !!target.locked;
   const isOnKeyframe = !playback.playing.value && !playback.isBetweenKeyframes.value;
   const livePose = playback.displayFrame.value?.poses[targetId] ?? editor.activePose.value;
   const isVisible = livePose?.visible ?? true;
-  const canRoute = !isMulti && isOnKeyframe && !path.unavailable;
-  const canTransition = !isMulti && isOnKeyframe && !isFirstKeyframe.value && !!activeExplicitState.value && canEditTransition.value;
+  const canRoute = !isMulti && !targetLocked && isOnKeyframe && !path.unavailable;
+  const canTransition = !isMulti && !targetLocked && isOnKeyframe && !isFirstKeyframe.value && !!activeExplicitState.value && canEditTransition.value;
 
   const transitionChildren: ContextMenuEntry[] = [
     {
@@ -157,6 +163,16 @@ export function buildObjectContextMenu(
   entries.push(
     {
       type: "item",
+      id: "toggle-lock",
+      label: allLocked ? (isMulti ? "解锁所选对象" : "解锁对象") : (isMulti ? "锁定所选对象" : "锁定对象"),
+      shortcut: "Mod+Shift+L",
+      disabled: structureBusy.value,
+      action: () => {
+        editor.toggleSelectedLock();
+      },
+    },
+    {
+      type: "item",
       id: "duplicate",
       label: isMulti ? `复制所选对象（${count}）` : "复制对象",
       shortcut: "Mod+D",
@@ -177,7 +193,7 @@ export function buildObjectContextMenu(
       id: "paste-pose",
       label: "粘贴站位",
       shortcut: "Mod+V",
-      disabled: !editor.hasPoseClipboard.value,
+      disabled: !editor.hasPoseClipboard.value || allLocked,
       action: () => {
         editor.pastePoses();
       },
@@ -187,7 +203,7 @@ export function buildObjectContextMenu(
       id: "toggle-visible",
       label: isVisible ? "本帧隐藏" : "本帧显示",
       shortcut: "Mod+Shift+H",
-      disabled: structureBusy.value,
+      disabled: structureBusy.value || allLocked,
       action: () => {
         editor.toggleSelectedVisibility();
       },
@@ -212,6 +228,7 @@ export function buildObjectContextMenu(
       type: "item",
       id: "layer",
       label: "层级顺序",
+      disabled: allLocked,
       children: [
         {
           type: "item",
@@ -258,6 +275,7 @@ export function buildObjectContextMenu(
       type: "item",
       id: "align",
       label: "对齐与分布",
+      disabled: allLocked,
       children: [
         {
           type: "item",
@@ -374,7 +392,7 @@ export function buildObjectContextMenu(
     }
   }
 
-  const canResetPrev = !!scene.value && isOnKeyframe && !isFirstKeyframe.value && !structureBusy.value;
+  const canResetPrev = !!scene.value && isOnKeyframe && !isFirstKeyframe.value && !structureBusy.value && !allLocked;
   entries.push(
     {
       type: "item",
@@ -392,7 +410,7 @@ export function buildObjectContextMenu(
       label: "删除对象",
       shortcut: "Delete",
       danger: true,
-      disabled: structureBusy.value || objects.value.length <= 1,
+      disabled: structureBusy.value || targetLocked || objects.value.length <= 1,
       action: () => editor.removeSelectedObject(),
     },
   );
@@ -400,55 +418,25 @@ export function buildObjectContextMenu(
   return entries;
 }
 
-/** 画布空白处右键菜单：按点击落点场地坐标快捷添加对象或调整视图。 */
+/** 画布空白处右键菜单：按点击落点场地坐标快捷搜索添加对象或调整视图。 */
 export function buildCanvasBlankContextMenu(
   editor: EditorContext,
   point: Point,
 ): ContextMenuEntry[] {
   const [x, y] = point;
-  const addRole = (kind: string, label: string): ContextMenuEntry => ({
-    type: "item",
-    id: `add-${kind}`,
-    label,
-    disabled: editor.structureBusy.value,
-    action: () => editor.addObjectAt(kind, x, y),
-  });
 
   return [
     { type: "header", label: `坐标 ${x}, ${y}` },
     {
-      type: "item",
+      type: "search",
       id: "add-here",
-      label: "在此处添加",
+      placeholder: "添加素材…",
       disabled: editor.structureBusy.value,
-      children: [
-        { type: "header", label: "角色" },
-        addRole("tank", "坦克"),
-        addRole("healer", "治疗"),
-        addRole("melee", "近战"),
-        addRole("ranged", "远程"),
-        addRole("magic", "魔法"),
-        addRole("any", "任意职能"),
-        { type: "separator" },
-        { type: "header", label: "敌人与标点" },
-        addRole("boss", "Boss"),
-        addRole("waymark-a", "标点 A"),
-        addRole("waymark-b", "标点 B"),
-        addRole("waymark-c", "标点 C"),
-        addRole("waymark-d", "标点 D"),
-        addRole("waymark-1", "标点 1"),
-        addRole("waymark-2", "标点 2"),
-        addRole("waymark-3", "标点 3"),
-        addRole("waymark-4", "标点 4"),
-        { type: "separator" },
-        { type: "header", label: "范围与文字" },
-        addRole("circle", "圆形范围"),
-        addRole("ring", "环形范围"),
-        addRole("sector", "扇形范围"),
-        addRole("line", "箭头射线"),
-        addRole("label", "说明文字"),
-      ],
+      autoFocus: true,
+      search: (query) => searchAssetItems(ASSET_CATEGORIES, query),
+      onSelect: (kind) => editor.addObjectAt(kind, x, y),
     },
+    { type: "separator" },
     {
       type: "item",
       id: "paste-pose-blank",
@@ -676,6 +664,7 @@ export function buildGroupContextMenu(
   const members = editor.objects.value.filter((item) => item.group === groupName);
   const liveFrame = editor.playback.displayFrame.value;
   const anyVisible = members.some((item) => liveFrame?.poses[item.id]?.visible ?? true);
+  const allLocked = members.length > 0 && members.every((item) => !!item.locked);
   return [
     { type: "header", label: `编组「${groupName}」（${members.length} 项）` },
     {
@@ -693,9 +682,18 @@ export function buildGroupContextMenu(
     },
     {
       type: "item",
+      id: "toggle-group-lock",
+      label: allLocked ? "解锁整组" : "锁定整组",
+      disabled: editor.structureBusy.value,
+      action: () => {
+        editor.toggleGroupLock(groupName);
+      },
+    },
+    {
+      type: "item",
       id: "toggle-group-visible",
       label: anyVisible ? "整组隐藏" : "整组显示",
-      disabled: editor.structureBusy.value,
+      disabled: editor.structureBusy.value || allLocked,
       action: () => {
         editor.toggleGroupVisibility(groupName);
       },

@@ -192,7 +192,7 @@ watch(() => path.signature, () => {
 .waypoint { border: none; padding: 0; background: transparent; width: 36px; height: 36px; cursor: grab; }
 .waypoint span { display: grid; place-items: center; width: 23px; height: 23px; font-size: 12px; font-weight: 700; border: 2px solid white; color: #302458; border-radius: 50%; background: #ffe085; box-shadow: 0 1px 5px #2b1e1c; }
 .waypoint[aria-pressed=true] { z-index: 2; }
-.waypoint:hover span, .waypoint[aria-pressed=true] span { color: white; background: var(--accent); box-shadow: 0 0 0 4px #e4dcff70; }
+.waypoint:hover span, .waypoint[aria-pressed=true] span { color: white; background: var(--accent); box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.34); }
 .drawing .endpoint, .drawing .guides line { pointer-events: none; }
 .drawing { cursor: crosshair; }
 </style>

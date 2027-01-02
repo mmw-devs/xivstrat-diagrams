@@ -60,6 +60,12 @@ export {
   type TrajectorySegment,
 } from "./sample.ts";
 export {
+  DEFAULT_AOE_COLOR,
+  DEFAULT_AOE_OPACITY,
+  SHAPE_COLOR_PRESETS,
+  type ShapeColorPreset,
+} from "./shapePresets.ts";
+export {
   TONE_STYLES,
   effectiveLayer,
   renderFrameSvg,

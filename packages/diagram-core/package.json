@@ -16,7 +16,7 @@
   },
   "types": "./src/index.ts",
   "dependencies": {
-    "@mmw-devs/xivstrat-reference": "^0.4.5",
+    "@mmw-devs/xivstrat-reference": "^0.5.0",
     "zod": "4.6.7"
   }
 }

@@ -43,6 +43,8 @@ test("buildSceneTrails 只缓存有移动段的对象并分配可读尾迹颜色
   assert.equal(trails[1]!.segments.length, 1);
   assert.equal(trailColorForObject(scene.objects[0]!), "#2dd4bf");
   assert.equal(trailColorForObject(scene.objects[1]!), "#fbbf24");
+  assert.equal(trailColorForObject(scene.objects[0]!, "light"), "#0d9488");
+  assert.equal(trailColorForObject(scene.objects[1]!, "light"), "#d97706");
 });
 
 test("clipTrailPoints 对落在采样点之间的边界时刻做线性插值", () => {

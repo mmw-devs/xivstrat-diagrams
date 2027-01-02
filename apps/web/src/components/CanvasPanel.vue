@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { renderObjectLocalSvg } from "@xivstrat/diagram-core";
+import { resolveActorIconUrls } from "../assets";
 import { useEditorContext } from "../composables/editorContext";
 import { GRID_DIVISIONS, snapPoint } from "../gridSnap";
 import { ASSET_MIME } from "../assetDrag";
@@ -7,7 +9,6 @@ import { clamp, round1 } from "../composables/utils";
 import type { TrailMode } from "../trails";
 import { buildCanvasBlankContextMenu, buildObjectContextMenu, buildPathContextMenu } from "../composables/editorContextMenus";
 import CanvasToolbar from "./CanvasToolbar.vue";
-import CanvasStatusBar from "./CanvasStatusBar.vue";
 import RemotePresenceLayer from "./RemotePresenceLayer.vue";
 import SceneStage from "./SceneStage.vue";
 import TransformOverlay from "./TransformOverlay.vue";
@@ -31,6 +32,7 @@ const {
   viewport,
   playback,
   contextMenu,
+  assetDrag,
   grid,
   snapEnabled,
   toggleGrid,
@@ -63,6 +65,26 @@ const effectiveTrailMode = computed<TrailMode>(() => {
   if (routing.value) return "off";
   if (playback.playing.value && trailMode.value === "selected") return "active";
   return trailMode.value;
+});
+
+const assetDropPreview = computed(() => {
+  const drag = assetDrag.state.value;
+  const current = scene.value;
+  if (!drag.active || !drag.overStage || !drag.arenaPoint || !drag.previewObject || !current) {
+    return null;
+  }
+  const [x, y] = drag.arenaPoint;
+  const parts = renderObjectLocalSvg(drag.previewObject, { roleIconUrls: resolveActorIconUrls });
+  return {
+    x,
+    y,
+    leftPct: (x / current.arena.width) * 100,
+    topPct: (y / current.arena.height) * 100,
+    snapped: drag.snapped,
+    arenaWidth: current.arena.width,
+    arenaHeight: current.arena.height,
+    parts,
+  };
 });
 
 function cycleTrailMode(): void {
@@ -332,7 +354,7 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
           <div
             ref="stageRef"
             class="editor-stage"
-            :class="{ dragging, routing, playing: playback.playing.value, 'no-drag': !canDrag && !playback.playing.value, 'asset-over': assetDragOver }"
+            :class="{ dragging, routing, playing: playback.playing.value, 'no-drag': !canDrag && !playback.playing.value, 'asset-over': assetDragOver || !!assetDropPreview }"
             @dragover.prevent="onAssetDragOver"
             @dragleave="assetDragOver = false"
             @drop.prevent="onAssetDrop"
@@ -376,6 +398,52 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
               height: marqueeRect.heightPct + '%',
             }"
           ></div>
+          <template v-if="assetDropPreview">
+            <svg
+              class="asset-drop-preview"
+              :viewBox="`0 0 ${assetDropPreview.arenaWidth} ${assetDropPreview.arenaHeight}`"
+              aria-hidden="true"
+            >
+              <line
+                :x1="assetDropPreview.x"
+                y1="0"
+                :x2="assetDropPreview.x"
+                :y2="assetDropPreview.arenaHeight"
+                stroke="rgba(255, 255, 255, 0.32)"
+                stroke-width="1"
+                stroke-dasharray="4 4"
+              />
+              <line
+                x1="0"
+                :y1="assetDropPreview.y"
+                :x2="assetDropPreview.arenaWidth"
+                :y2="assetDropPreview.y"
+                stroke="rgba(255, 255, 255, 0.32)"
+                stroke-width="1"
+                stroke-dasharray="4 4"
+              />
+              <g :transform="`translate(${assetDropPreview.x} ${assetDropPreview.y})`" opacity="0.82">
+                <g v-if="assetDropPreview.parts.rotatableSvg" v-html="assetDropPreview.parts.rotatableSvg" />
+                <g v-if="assetDropPreview.parts.uprightSvg" v-html="assetDropPreview.parts.uprightSvg" />
+              </g>
+              <circle
+                :cx="assetDropPreview.x"
+                :cy="assetDropPreview.y"
+                r="5"
+                fill="none"
+                :stroke="assetDropPreview.snapped ? '#ffd98a' : 'rgba(255, 255, 255, 0.85)'"
+                stroke-width="1.5"
+              />
+            </svg>
+            <div
+              class="asset-drop-coords"
+              :class="{ snapped: assetDropPreview.snapped }"
+              :style="{ left: assetDropPreview.leftPct + '%', top: assetDropPreview.topPct + '%' }"
+              aria-hidden="true"
+            >
+              {{ assetDropPreview.x }}, {{ assetDropPreview.y }}
+            </div>
+          </template>
         </div>
       </div>
     </div>
@@ -388,6 +456,7 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
         :trail-mode="trailMode"
         :effective-trail-mode="effectiveTrailMode"
         :editable="isOnKeyframe"
+        :same-frame-editor-count="sameFrameEditors.length"
         @focus-mode="emit('focusMode')"
         @toggle-grid="toggleGrid"
         @toggle-snap="toggleSnap"
@@ -396,7 +465,6 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
     </div>
 
     <div class="floating-bottom-slot">
-      <CanvasStatusBar :same-frame-editor-count="sameFrameEditors.length" />
       <TimelinePanel />
     </div>
 
@@ -456,14 +524,46 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
 }
 .editor-stage { position: relative; width: 100%; height: 100%; cursor: crosshair; touch-action: none; user-select: none; }
 .editor-stage :deep(g[data-id]) { cursor: grab; }
+.editor-stage :deep(g.is-locked) { pointer-events: none; cursor: default; }
 .editor-stage.playing :deep(g[data-id]) { cursor: pointer; }
 .editor-stage :deep(g.is-selected) { filter: drop-shadow(0 0 1.3px white) drop-shadow(0 0 5px #81aaff); }
 .editor-stage :deep(g.is-primary) { filter: drop-shadow(0 0 3px #1d4ed8) drop-shadow(0 0 7px rgba(29, 78, 216, 0.85)); }
 .editor-stage.dragging, .editor-stage.dragging :deep(g) { cursor: grabbing; }
 .editor-stage.no-drag { cursor: default; }
-.editor-stage.asset-over { outline: 3px dashed var(--accent); outline-offset: 2px; }
+.editor-stage.asset-over { box-shadow: inset 0 0 0 2px rgba(15, 118, 110, 0.65); border-radius: 10px; }
 .editor-stage.routing :deep(g[data-id]:not(.is-selected)) { opacity: .55; }
 .marquee { position: absolute; border: 1px dashed #2563eb; background: rgba(37, 99, 235, 0.12); pointer-events: none; }
+.asset-drop-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+}
+.asset-drop-preview :deep(g image) { filter: drop-shadow(0 2px 3px rgba(18, 12, 10, 0.65)); }
+.asset-drop-preview :deep([stroke="#b91c1c"]) { fill: #ff5228; fill-opacity: .33; stroke: #ff9560; stroke-width: 2; }
+.asset-drop-preview :deep([stroke="#b45309"]) { stroke: #ffcf60; }
+.asset-drop-preview :deep([stroke="#1d4ed8"]) { stroke: #7edaff; }
+.asset-drop-coords {
+  position: absolute;
+  z-index: 7;
+  transform: translate(12px, -28px);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(24, 27, 34, 0.84);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.asset-drop-coords.snapped {
+  border-color: rgba(255, 217, 138, 0.72);
+  color: #ffe3a8;
+}
 @media (max-width: 920px) {
   .canvas-column {
     position: relative;
