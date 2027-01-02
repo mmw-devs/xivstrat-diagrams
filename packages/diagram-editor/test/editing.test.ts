@@ -6,6 +6,7 @@ import {
   planAddStep,
   planKeyframeTime,
   planRemoveKeyframe,
+  planRemoveObject,
 } from "../src/index.ts";
 
 function sampleScene() {
@@ -139,4 +140,16 @@ test("planAddKeyframe 中间插帧自动修正后帧跨越插入时刻的过渡�
   assert.equal(planEnded.scene.keyframes[1]?.transitions?.MT?.startAtMs, 100);
   assert.equal(planEnded.scene.keyframes[1]?.transitions?.MT?.endAtMs, 800);
   assert.equal(planEnded.scene.keyframes[2]?.transitions?.MT?.mode, "hold");
+});
+
+test("planRemoveObject 允许删除最后一个对象形成 0 对象空白场景", () => {
+  const scene = sampleScene();
+  assert.equal(scene.objects.length, 1);
+  const plan = planRemoveObject(scene, "MT");
+  assert.ok(plan.ok);
+  if (!plan.ok) return;
+  assert.equal(plan.scene.objects.length, 0);
+  assert.deepEqual(plan.scene.keyframes[0]?.states, {});
+  assert.deepEqual(plan.scene.keyframes[1]?.states, {});
+  assert.deepEqual(plan.scene.keyframes[1]?.transitions ?? {}, {});
 });

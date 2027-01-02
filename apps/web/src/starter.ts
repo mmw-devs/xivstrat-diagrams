@@ -32,7 +32,19 @@ function statesOf(positions: Record<string, [number, number]>, withBoss: boolean
   return states;
 }
 
-/** 新建场景时使用的可编辑模板，不是静态图片。 */
+/** 新建空白场景：0 对象、单首帧（atMs: 0），方便从零开始编排站位。 */
+export function createBlankScene(title?: string): Scene {
+  const trimmed = title?.trim().slice(0, 80);
+  return {
+    version: SCENE_VERSION,
+    ...(trimmed ? { title: trimmed } : {}),
+    arena: { width: 600, height: 600 },
+    objects: [],
+    keyframes: [{ id: "k0", atMs: 0, states: {} }],
+  };
+}
+
+/** 新建场景时使用的可编辑示例模板，不是静态图片。 */
 export function createStarterScene(): Scene {
   const ids = Object.keys(positionsStart);
   const transitions: Record<string, Transition> = {};

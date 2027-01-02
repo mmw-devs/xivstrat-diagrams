@@ -151,7 +151,7 @@ function changeTransition(event: Event) {
       <button type="button" class="icon-btn" title="复制所选对象" aria-label="复制所选对象" :disabled="structureBusy" @click="duplicateSelectedObjects">
         <UiIcon name="copy" :size="13" />
       </button>
-      <button type="button" class="icon-btn danger-hover" title="删除对象" aria-label="删除对象" :disabled="structureBusy || isLocked || objects.length <= 1" @click="removeSelectedObject">
+      <button type="button" class="icon-btn danger-hover" title="删除对象" aria-label="删除对象" :disabled="structureBusy || isLocked" @click="removeSelectedObject">
         <UiIcon name="trash" :size="13" />
       </button>
     </div>

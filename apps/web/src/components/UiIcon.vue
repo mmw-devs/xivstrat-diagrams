@@ -3,6 +3,7 @@ const paths = {
   plus: "M12 5v14M5 12h14",
   new: "M14 2H5v20h14V7z M14 2v6h5 M9 14h6m-3-3v6",
   open: "M3 17V5h6l2 2h9v3 M2 19l4-8h16l-4 8z",
+  save: "M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 3v5h8V3M7 21v-7h10v7",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   upload: "M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
   undo: "M4 11h10a6 6 0 0 1 6 6v1M9 6l-5 5 5 5",

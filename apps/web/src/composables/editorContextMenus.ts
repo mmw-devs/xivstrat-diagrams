@@ -410,7 +410,7 @@ export function buildObjectContextMenu(
       label: "删除对象",
       shortcut: "Delete",
       danger: true,
-      disabled: structureBusy.value || targetLocked || objects.value.length <= 1,
+      disabled: structureBusy.value || targetLocked,
       action: () => editor.removeSelectedObject(),
     },
   );

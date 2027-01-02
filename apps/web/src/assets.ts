@@ -9,6 +9,7 @@ import { getAssetIconUrls as getRoleIconUrls } from "@mmw-devs/xivstrat-referenc
 import { getAssetIconUrls as getIndicatorIconUrls } from "@mmw-devs/xivstrat-reference/icons/indicator";
 import { MATERIAL_ROLE_KEYS, WAYMARK_ROLE_KEYS } from "@xivstrat/diagram-core";
 import { shallowReactive } from "vue";
+import { hasLocalAssetPrefix } from "./platform/localAssets.ts";
 
 /** 0.5.0 移除了 DEFAULT_ASSET_BASE_URL；相对路径外部场地背景图仍以此作为兜底根地址。 */
 export const FALLBACK_ASSET_BASE_URL = "https://cos.xivstrat.cn";
@@ -74,7 +75,7 @@ export function markAssetUnavailable(url: string): void {
  */
 export function resolveBackgroundUrl(assetId?: string | null): string | undefined {
   const id = typeof assetId === "string" ? assetId.trim() : "";
-  if (!id) return undefined;
+  if (!id || hasLocalAssetPrefix(id)) return undefined;
   const record = getAssetByIdentifier(id);
   const rawPath = record?.icons[0] ?? id;
   const url = resolveAssetUrl(rawPath, backgroundBaseUrl);

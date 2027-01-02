@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:lite": "vite --mode lite",
     "build": "vite build",
-    "preview": "vite preview"
+    "build:lite": "vite build --mode lite",
+    "preview": "vite preview",
+    "preview:lite": "vite preview --mode lite"
   },
   "dependencies": {
     "@mmw-devs/xivstrat-reference": "^0.5.0",

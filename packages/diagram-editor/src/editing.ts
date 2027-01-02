@@ -234,7 +234,6 @@ export function planRemoveObject(scene: Scene, objectId: string): ScenePlan {
   if (!scene.objects.some((item) => item.id === objectId)) {
     return fail("对象不存在", "not_found");
   }
-  if (scene.objects.length <= 1) return fail("至少需要保留一个对象");
   const candidate = structuredClone(scene);
   candidate.objects = candidate.objects.filter((item) => item.id !== objectId);
   for (const keyframe of candidate.keyframes) {

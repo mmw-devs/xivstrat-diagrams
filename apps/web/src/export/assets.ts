@@ -1,5 +1,6 @@
 import type { Scene } from "@xivstrat/diagram-core";
 import { resolveActorIconUrls, resolveBackgroundUrl } from "../assets.ts";
+import { hasLocalAssetPrefix } from "../platform/localAssets.ts";
 
 export interface PreloadedExportAssets {
   /** 原始图标 URL → 内联 data: URL（供 SVG 光栅化时直接加载） */
@@ -51,9 +52,12 @@ function throwIfAborted(signal?: AbortSignal): void {
  */
 export async function preloadExportAssets(
   scene: Scene,
-  options: { signal?: AbortSignal } = {},
+  options: {
+    signal?: AbortSignal;
+    loadBackgroundBlob?: (assetId: string, signal?: AbortSignal) => Promise<Blob | null>;
+  } = {},
 ): Promise<PreloadedExportAssets> {
-  const { signal } = options;
+  const { signal, loadBackgroundBlob } = options;
   const roleIconDataUrls = new Map<string, string>();
   const warnings: string[] = [];
   const uniqueIconUrls = new Set<string>();
@@ -93,17 +97,37 @@ export async function preloadExportAssets(
   }
 
   let backgroundImage: ImageBitmap | HTMLImageElement | null = null;
-  const bgUrl = resolveBackgroundUrl(scene.arena.background?.assetId);
-  if (bgUrl) {
+  const rawAssetId = scene.arena.background?.assetId?.trim() ?? "";
+  if (rawAssetId) {
     throwIfAborted(signal);
-    try {
-      const res = await fetch(bgUrl, { mode: "cors", signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      backgroundImage = await decodeBackgroundBlob(blob);
-    } catch (err) {
-      if ((err as { name?: string })?.name === "AbortError") throw err;
-      warnings.push("外部场地背景图未能加载（可能是网络或跨域限制），已回退为默认浅色底板。");
+    if (loadBackgroundBlob) {
+      try {
+        const localBlob = await loadBackgroundBlob(rawAssetId, signal);
+        if (localBlob) {
+          backgroundImage = await decodeBackgroundBlob(localBlob);
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") throw err;
+        warnings.push("本地背景图读取失败，已回退为默认浅色底板。");
+      }
+    }
+    if (!backgroundImage) {
+      if (hasLocalAssetPrefix(rawAssetId)) {
+        warnings.push("本地背景图在当前环境不可用，已回退为默认浅色底板。");
+      } else {
+        const bgUrl = resolveBackgroundUrl(rawAssetId);
+        if (bgUrl) {
+          try {
+            const res = await fetch(bgUrl, { mode: "cors", signal });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const blob = await res.blob();
+            backgroundImage = await decodeBackgroundBlob(blob);
+          } catch (err) {
+            if ((err as { name?: string })?.name === "AbortError") throw err;
+            warnings.push("外部场地背景图未能加载（可能是网络或跨域限制），已回退为默认浅色底板。");
+          }
+        }
+      }
     }
   }
 

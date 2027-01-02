@@ -14,17 +14,22 @@
   "scripts": {
     "dev": "npm run dev -w @xivstrat/web",
     "dev:web": "npm run dev -w @xivstrat/web",
+    "dev:lite": "npm run dev:lite -w @xivstrat/web",
     "dev:server": "npm run dev -w @xivstrat/server",
     "dev:playground": "npm run dev -w @xivstrat/playground",
     "build": "npm run build -w @xivstrat/web",
     "build:web": "npm run build -w @xivstrat/web",
+    "build:lite": "npm run build:lite -w @xivstrat/web",
+    "dev:desktop": "npm --prefix desktop run dev",
+    "build:desktop": "npm --prefix desktop run build",
     "build:playground": "npm run build -w @xivstrat/playground",
     "start": "npm run start -w @xivstrat/server",
     "start:server": "npm run start -w @xivstrat/server",
     "preview": "npm run preview -w @xivstrat/playground",
     "test": "node --import tsx --test packages/diagram-core/test/*.test.ts packages/diagram-editor/test/*.test.ts apps/server/test/*.test.ts apps/web/test/*.test.ts",
+    "check:lite-bundle": "node --import tsx --test apps/web/test/liteBundle.check.ts",
     "typecheck": "tsc -p packages/diagram-core/tsconfig.json --noEmit && tsc -p packages/diagram-editor/tsconfig.json --noEmit && vue-tsc -p apps/playground/tsconfig.json --noEmit && vue-tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/server/tsconfig.json --noEmit",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build && npm run build:lite && npm run check:lite-bundle"
   },
   "devDependencies": {
     "@types/node": "24.19.4",

@@ -3,7 +3,7 @@ import { computed, ref, shallowRef } from "vue";
 import { validateScene, type Issue, type Scene } from "@xivstrat/diagram-core";
 import { ApiError, createScene } from "../api";
 import { navigate, parseHashToken } from "../navigation";
-import { createStarterScene } from "../starter";
+import { createBlankScene, createStarterScene } from "../starter";
 import {
   forgetRecentScene,
   getEditToken,
@@ -19,6 +19,7 @@ import { useEditorContext } from "../composables/editorContext";
 const props = defineProps<{ mode: "open" | "new" | "create" }>();
 const { scene: draft } = useEditorContext();
 const title = ref(props.mode === "create" ? draft.value?.title || "未命名场景" : "未命名场景");
+const template = ref<"blank" | "starter">("blank");
 const busy = ref(false);
 const unsavedLinks = ref<{ edit: string; manage: string }>();
 const error = ref("");
@@ -66,8 +67,14 @@ function absoluteUrl(path: string) {
 }
 
 function createNew(): void {
-  const scene = props.mode === "create" && draft.value ? { ...draft.value } : createStarterScene();
-  scene.title = title.value.trim().slice(0, 80) || "未命名场景";
+  const nextTitle = title.value.trim().slice(0, 80) || "未命名场景";
+  const scene =
+    props.mode === "create" && draft.value
+      ? { ...draft.value }
+      : template.value === "starter"
+        ? createStarterScene()
+        : createBlankScene(nextTitle);
+  scene.title = nextTitle;
   void createFromScene(scene);
 }
 
@@ -192,8 +199,21 @@ function formatDate(iso: string): string {
       场景标题
       <input id="scene-title" v-model="title" class="input" autofocus maxlength="80" placeholder="例如 P3 双坦换位" />
     </label>
+    <label v-if="mode === 'new'" class="field">
+      初始内容
+      <select v-model="template" class="input">
+        <option value="blank">空白场景（推荐）</option>
+        <option value="starter">双组换位（示例数据）</option>
+      </select>
+    </label>
     <p class="muted">
-      {{ mode === 'create' ? '将当前草稿保存为新的在线场景。本地草稿保留在这个标签页。' : '使用双组换位模板（示例数据）新建在线场景。当前场景不受影响。' }}
+      {{
+        mode === 'create'
+          ? '将当前草稿保存为新的在线场景。本地草稿保留在这个标签页。'
+          : template === 'blank'
+            ? '从空白场地和单个首帧新建在线场景。当前场景不受影响。'
+            : '使用双组换位模板（示例数据）新建在线场景。当前场景不受影响。'
+      }}
       创建后可在「分享」中获取只读、编辑和管理链接。
     </p>
     <button class="btn primary" type="submit" :disabled="!canCreate">

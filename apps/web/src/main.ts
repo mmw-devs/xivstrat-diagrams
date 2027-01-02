@@ -1,5 +1,8 @@
 import { createApp } from "vue";
-import App from "./App.vue";
+import { RootApp, createRootHost } from "./platform/appEntry";
+import { editorHostKey } from "./platform/host";
 import "./style.css";
 
-createApp(App).mount("#app");
+const app = createApp(RootApp);
+app.provide(editorHostKey, createRootHost());
+app.mount("#app");

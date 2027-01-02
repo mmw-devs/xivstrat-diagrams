@@ -5,7 +5,7 @@ import { useEditorContext } from "../composables/editorContext";
 import { buildTimelineNodeContextMenu, buildTimelineTrackContextMenu } from "../composables/editorContextMenus";
 import { PLAYBACK_SPEEDS } from "../composables/useTimelinePlayback";
 import type { MemberInfo } from "../realtime";
-import { formatCollaboratorNames, groupCollaboratorsByKeyframe } from "../timelinePresence";
+import { formatCollaboratorNames, groupCollaboratorsByKeyframe } from "../platform/collabHelpers";
 import UiIcon from "./UiIcon.vue";
 
 const editor = useEditorContext();
