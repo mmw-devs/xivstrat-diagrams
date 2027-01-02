@@ -4,11 +4,16 @@ import { getSceneDuration, type Step } from "@xivstrat/diagram-core";
 import { useEditorContext } from "../composables/editorContext";
 import { buildTimelineNodeContextMenu, buildTimelineTrackContextMenu } from "../composables/editorContextMenus";
 import { PLAYBACK_SPEEDS } from "../composables/useTimelinePlayback";
+import type { MemberInfo } from "../realtime";
+import { formatCollaboratorNames, groupCollaboratorsByKeyframe } from "../timelinePresence";
 import UiIcon from "./UiIcon.vue";
 
 const editor = useEditorContext();
 const {
   scene,
+  localMode,
+  members,
+  room,
   path,
   playback,
   contextMenu,
@@ -65,7 +70,16 @@ interface TimelineNode {
   step: Step | null;
   stepNumber: number | null;
   compact: boolean;
+  collaborators: MemberInfo[];
 }
+
+const selfClientId = computed(() => room.value?.doc.clientID ?? -1);
+
+const collaboratorsByKeyframe = computed(() =>
+  localMode ? new Map<string, MemberInfo[]>() : groupCollaboratorsByKeyframe(members.value, selfClientId.value),
+);
+
+const hasTimelineCollaborators = computed(() => collaboratorsByKeyframe.value.size > 0);
 
 const nodes = computed<TimelineNode[]>(() => {
   const stepIndexById = new Map(steps.value.map((step, index) => [step.id, index + 1]));
@@ -96,6 +110,7 @@ const nodes = computed<TimelineNode[]>(() => {
       step,
       stepNumber: step ? (stepIndexById.get(step.id) ?? null) : null,
       compact: compactStepIds.has(keyframe.id),
+      collaborators: collaboratorsByKeyframe.value.get(keyframe.id) ?? [],
     };
   });
 });
@@ -123,6 +138,13 @@ function jumpToDetached(atMs: number): void {
   );
   if (playback.playing.value) playback.pause();
   selectKeyframe(closest.id);
+}
+
+function jumpToCollaboratorKeyframe(keyframeId: string): void {
+  if (playback.playing.value) playback.pause();
+  selectKeyframe(keyframeId);
+  const keyframe = sortedKeyframes.value.find((item) => item.id === keyframeId);
+  if (keyframe) playback.scrubTo(keyframe.atMs);
 }
 
 function timeFromClientX(clientX: number): number {
@@ -332,7 +354,7 @@ onBeforeUnmount(() => {
     <div
       ref="trackRef"
       class="track"
-      :class="{ scrubbing }"
+      :class="{ scrubbing, 'has-collab': hasTimelineCollaborators }"
       aria-label="步骤与关键帧时间轴（点击或拖动空白处可预览任意时刻）"
       @pointerdown="onTrackPointerDown"
       @pointermove="onTrackPointerMove"
@@ -385,9 +407,10 @@ onBeforeUnmount(() => {
         :style="{ left: percent(node.atMs) + '%' }"
         :aria-pressed="!playback.playing.value && !playback.isBetweenKeyframes.value && node.keyframeId === selectedKeyframeId"
         :title="
-          node.step
+          (node.step
             ? `步骤 ${node.stepNumber}「${node.step.title}」· ${Math.round(node.atMs)} ms${node.first ? '（首帧固定）' : '，拖动可同步移动步骤'}`
-            : `过渡帧 ${node.index + 1} · ${Math.round(node.atMs)} ms${node.first ? '（首帧固定）' : '，可拖动'}`
+            : `过渡帧 ${node.index + 1} · ${Math.round(node.atMs)} ms${node.first ? '（首帧固定）' : '，可拖动'}`) +
+          (node.collaborators.length > 0 ? ` · 协作者：${formatCollaboratorNames(node.collaborators)}` : '')
         "
         @keydown.enter="playback.pause(); selectKeyframe(node.keyframeId)"
         @keydown.space.prevent="playback.pause(); selectKeyframe(node.keyframeId)"
@@ -403,6 +426,37 @@ onBeforeUnmount(() => {
         </span>
         <span v-else class="marker-dot"></span>
       </button>
+
+      <template v-for="node in nodes" :key="`collab-${node.keyframeId}`">
+        <button
+          v-if="node.collaborators.length > 0"
+          type="button"
+          class="node-collaborators"
+          :class="{
+            'align-start': percent(node.atMs) <= 8,
+            'align-end': percent(node.atMs) >= 92,
+          }"
+          :style="{ left: percent(node.atMs) + '%' }"
+          :aria-label="`${formatCollaboratorNames(node.collaborators)} 正在此帧，点击跳转`"
+          :title="`${formatCollaboratorNames(node.collaborators)} 正在此帧（点击跳转）`"
+          @pointerdown.stop
+          @click.stop="blurOnMouseClick($event); jumpToCollaboratorKeyframe(node.keyframeId)"
+        >
+          <span
+            v-for="member in node.collaborators.slice(0, 4)"
+            :key="member.clientId"
+            class="collab-dot"
+            :style="{ backgroundColor: member.color }"
+          ></span>
+          <span v-if="node.collaborators.length > 4" class="collab-more">+{{ node.collaborators.length - 4 }}</span>
+          <span class="collab-tooltip" role="tooltip">
+            <span v-for="member in node.collaborators" :key="member.clientId" class="collab-tooltip-item">
+              <i :style="{ backgroundColor: member.color }"></i>
+              <span>{{ member.name }}</span>
+            </span>
+          </span>
+        </button>
+      </template>
     </div>
 
     <!-- 下方固定高度内联条：按播放中 / 停在中间时刻 / 停在关键帧三种状态原地切换，避免跳动 -->
@@ -553,6 +607,8 @@ onBeforeUnmount(() => {
   touch-action: none;
   user-select: none;
 }
+.track.has-collab { height: 73px; }
+.track.has-collab .tick { top: 58px; }
 .track.scrubbing { cursor: ew-resize; }
 .track-line {
   position: absolute;
@@ -592,7 +648,7 @@ onBeforeUnmount(() => {
 .playhead-needle {
   position: absolute;
   top: 22px;
-  bottom: 16px;
+  height: 24px;
   width: 2px;
   margin-left: -1px;
   background: var(--accent);
@@ -748,6 +804,101 @@ onBeforeUnmount(() => {
   font-weight: 700;
   cursor: pointer;
   z-index: 3;
+}
+
+.node-collaborators {
+  position: absolute;
+  top: 42px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 5px;
+  gap: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(38, 28, 20, 0.12);
+  cursor: pointer;
+  z-index: 5;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.node-collaborators.align-start {
+  transform: translateX(0);
+}
+.node-collaborators.align-end {
+  transform: translateX(-100%);
+}
+.node-collaborators:hover,
+.node-collaborators:focus-visible {
+  border-color: var(--accent-border);
+  box-shadow: 0 2px 6px rgba(38, 28, 20, 0.16);
+  z-index: 9;
+}
+.collab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+.collab-more {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-left: 1px;
+}
+.collab-tooltip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  flex-direction: column;
+  gap: 3px;
+  min-width: max-content;
+  max-width: 180px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--paper-border);
+  background: var(--paper-bg-strong);
+  backdrop-filter: var(--paper-blur);
+  -webkit-backdrop-filter: var(--paper-blur);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.3;
+  box-shadow: var(--paper-shadow-sm);
+  pointer-events: none;
+  z-index: 10;
+}
+.node-collaborators.align-start .collab-tooltip {
+  left: 0;
+  transform: none;
+}
+.node-collaborators.align-end .collab-tooltip {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.node-collaborators:hover .collab-tooltip,
+.node-collaborators:focus-visible .collab-tooltip {
+  display: flex;
+}
+.collab-tooltip-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.collab-tooltip-item i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
 }
 
 .scrub-banner {

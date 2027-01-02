@@ -10,6 +10,7 @@ import { usePathEditor } from "./usePathEditor";
 import { useContextMenu } from "./useContextMenu";
 import { useFloatingPanels } from "./useFloatingPanels";
 import { useAssetDrag } from "./useAssetDrag";
+import { getCursorTrailsEnabled, setCursorTrailsEnabled } from "../storage";
 import { round1 } from "./utils";
 
 export function useEditor(id: string) {
@@ -22,6 +23,16 @@ export function useEditor(id: string) {
   const floatingPanels = useFloatingPanels();
   const inspectorDismissed = ref(false);
   const helpOpen = ref(false);
+  const cursorTrailsEnabled = ref(getCursorTrailsEnabled());
+
+  function setCursorTrails(enabled: boolean): void {
+    cursorTrailsEnabled.value = enabled;
+    setCursorTrailsEnabled(enabled);
+  }
+
+  function toggleCursorTrails(): void {
+    setCursorTrails(!cursorTrailsEnabled.value);
+  }
   const actions = useEditorActions(id, room, selection, playback);
   const drag = useCanvasDrag(room, selection, canvasMode, playback, actions.ensureEditableKeyframeForEdit, () => {
     inspectorDismissed.value = false;
@@ -351,6 +362,9 @@ export function useEditor(id: string) {
     inspectorDismissed,
     openObjectInspector,
     helpOpen,
+    cursorTrailsEnabled,
+    setCursorTrails,
+    toggleCursorTrails,
     previewing: canvasMode.previewing,
     path,
     round1,
