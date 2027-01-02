@@ -9,7 +9,7 @@ import { clamp, round1 } from "../composables/utils";
 import type { TrailMode } from "../trails";
 import { buildCanvasBlankContextMenu, buildObjectContextMenu, buildPathContextMenu } from "../composables/editorContextMenus";
 import CanvasToolbar from "./CanvasToolbar.vue";
-import RemotePresenceLayer from "./RemotePresenceLayer.vue";
+import RemotePresenceLayer from "../platform/RemotePresenceSlot.vue";
 import SceneStage from "./SceneStage.vue";
 import TransformOverlay from "./TransformOverlay.vue";
 import ObjectPropertiesPopover from "./ObjectPropertiesPopover.vue";
@@ -448,7 +448,7 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
         </div>
       </div>
       <RemotePresenceLayer
-        v-if="isOnKeyframe"
+        v-if="!editor.isLite && isOnKeyframe"
         :stage-area-element="stageAreaRef"
         :stage-element="stageRef"
         :show-player="false"

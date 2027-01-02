@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useSceneRoom } from "./useSceneRoom";
+import { createEditorSession } from "../platform/session";
+import type { SceneRoom } from "./useSceneRoom";
 import { useEditorSelection } from "./useEditorSelection";
 import { useEditorActions } from "./useEditorActions";
 import { useCanvasMode } from "./useCanvasMode";
@@ -13,8 +14,12 @@ import { useAssetDrag } from "./useAssetDrag";
 import { getCursorTrailsEnabled, setCursorTrailsEnabled } from "../storage";
 import { round1 } from "./utils";
 
-export function useEditor(id: string) {
-  const room = useSceneRoom(id);
+export interface UseEditorOptions {
+  sessionFactory?: (id: string) => SceneRoom;
+}
+
+export function useEditor(id: string, options: UseEditorOptions = {}) {
+  const room = (options.sessionFactory ?? createEditorSession)(id);
   const selection = useEditorSelection(room.scene, room.uiError);
   const canvasMode = useCanvasMode();
   const viewport = useCanvasViewport();
@@ -62,16 +67,18 @@ export function useEditor(id: string) {
   );
 
   // 在线协作只广播当前所在关键帧和选中的对象，不广播播放进度。
-  watch(
-    [room.room, selection.selectedKeyframeId, selection.selectedObjectIds],
-    () => {
-      room.updatePresence({
-        keyframeId: selection.selectedKeyframeId.value,
-        selectedObjectIds: [...selection.selectedObjectIds.value],
-      });
-    },
-    { immediate: true },
-  );
+  if (!room.isLite) {
+    watch(
+      [room.room, selection.selectedKeyframeId, selection.selectedObjectIds],
+      () => {
+        room.updatePresence({
+          keyframeId: selection.selectedKeyframeId.value,
+          selectedObjectIds: [...selection.selectedObjectIds.value],
+        });
+      },
+      { immediate: true },
+    );
+  }
 
   function isTypingTarget(target: EventTarget | null): boolean {
     const element = target as HTMLElement | null;
@@ -219,6 +226,28 @@ export function useEditor(id: string) {
     }
 
     if (mod && !event.altKey) {
+      if (room.isLite) {
+        if (key === "s") {
+          event.preventDefault();
+          void room.saveCurrentScene({ saveAs: event.shiftKey });
+          return;
+        }
+        if (!event.shiftKey && key === "o") {
+          event.preventDefault();
+          room.requestLiteUi("open");
+          return;
+        }
+        if (!event.shiftKey && key === "n") {
+          event.preventDefault();
+          room.requestLiteUi("new");
+          return;
+        }
+        if (!event.shiftKey && key === "e") {
+          event.preventDefault();
+          room.requestLiteUi("export");
+          return;
+        }
+      }
       if (!event.shiftKey && key === "a") {
         event.preventDefault();
         actions.selectAllVisibleObjects();

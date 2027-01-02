@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { validateScene, type Scene } from "@xivstrat/diagram-core";
+import { ASSET_MIME } from "../assetDrag";
 import { navigate } from "../navigation";
+import { useEditorHost } from "../platform/host";
+import { normalizeImageExt } from "../platform/localAssets";
 import { editorKey } from "../composables/editorContext";
 import { useEditor } from "../composables/useEditor";
 import UiIcon from "../components/UiIcon.vue";
@@ -15,6 +19,103 @@ const props = defineProps<{ id: string }>();
 
 const editor = useEditor(props.id);
 provide(editorKey, editor);
+const host = useEditorHost();
+
+const pendingDroppedScene = ref<{ scene: Scene; fileName: string } | null>(null);
+const externalDragOver = ref(false);
+
+function isExternalFileDrag(event: DragEvent): boolean {
+  if (!editor.isLite) return false;
+  const types = event.dataTransfer?.types;
+  if (!types) return false;
+  return types.includes("Files") && !types.includes(ASSET_MIME);
+}
+
+function onWorkspaceDragOver(event: DragEvent): void {
+  if (!isExternalFileDrag(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  externalDragOver.value = true;
+}
+
+function onWorkspaceDragLeave(event: DragEvent): void {
+  if (!externalDragOver.value) return;
+  if (event.currentTarget === event.target || !event.relatedTarget) {
+    externalDragOver.value = false;
+  }
+}
+
+async function onWorkspaceDrop(event: DragEvent): Promise<void> {
+  externalDragOver.value = false;
+  if (!isExternalFileDrag(event)) return;
+  const file = event.dataTransfer?.files?.[0];
+  if (!file) return;
+  event.preventDefault();
+  const lowerName = file.name.toLowerCase();
+  const imageExt = normalizeImageExt(file.name || file.type);
+
+  if (imageExt) {
+    if (!host.importLocalBackgroundFile) {
+      uiError.value = "当前环境不支持导入本地背景图";
+      return;
+    }
+    try {
+      const assetId = await host.importLocalBackgroundFile(file, file.name || file.type);
+      editor.setArenaBackground(assetId);
+      uiError.value = "";
+    } catch (err) {
+      uiError.value =
+        err instanceof Error && err.message
+          ? err.message
+          : typeof err === "string" && err.trim()
+            ? err.trim()
+            : "导入本地背景图失败";
+    }
+    return;
+  }
+
+  if (lowerName.endsWith(".json") || file.type === "application/json") {
+    try {
+      if (file.size > 5_000_000) throw new Error("场景文件超过 5 MB");
+      const parsed = JSON.parse(await file.text()) as unknown;
+      const validation = validateScene(parsed);
+      if (!validation.ok) {
+        uiError.value = `场景文件校验未通过：${validation.issues[0]?.message ?? ""}`;
+        return;
+      }
+      if (editor.isDirty.value) {
+        pendingDroppedScene.value = { scene: validation.scene, fileName: file.name };
+      } else {
+        editor.loadScene(validation.scene, { filePath: null, markClean: true });
+      }
+    } catch (err) {
+      uiError.value = err instanceof SyntaxError ? "拖入的文件不是合法的 JSON" : String(err instanceof Error ? err.message : err);
+    }
+    return;
+  }
+
+  uiError.value = "不支持拖入的文件类型，请拖入 .json 场景文件或 PNG / WebP / JPG 背景图";
+}
+
+async function saveAndOpenDropped(): Promise<void> {
+  const pending = pendingDroppedScene.value;
+  if (!pending) return;
+  const saved = await editor.saveCurrentScene();
+  if (!saved) return;
+  pendingDroppedScene.value = null;
+  editor.loadScene(pending.scene, { filePath: null, markClean: true });
+}
+
+function replaceWithDropped(): void {
+  const pending = pendingDroppedScene.value;
+  if (!pending) return;
+  pendingDroppedScene.value = null;
+  editor.loadScene(pending.scene, { filePath: null, markClean: true });
+}
+
+function cancelDropped(): void {
+  pendingDroppedScene.value = null;
+}
 
 const tabs = [
   { id: "canvas", label: "画布", icon: "cursor" },
@@ -114,20 +215,67 @@ watch(() => editor.path.editing, (editing) => {
 </script>
 
 <template>
-  <main class="editor-page" :class="{ focused }">
+  <main
+    class="editor-page"
+    :class="{ focused, 'external-file-over': externalDragOver }"
+    @dragover="onWorkspaceDragOver"
+    @dragleave="onWorkspaceDragLeave"
+    @drop="onWorkspaceDrop"
+  >
     <div v-if="fatalError" class="card panel error-card">
       <h2>打不开编辑器</h2>
       <p class="alert" style="margin: 12px 0 16px;">{{ fatalError }}</p>
-      <button class="btn primary" type="button" @click="navigate('/')">回到首页</button>
+      <button v-if="editor.isLite" class="btn primary" type="button" @click="editor.newBlankScene()">新建空白场景</button>
+      <button v-else class="btn primary" type="button" @click="navigate('/')">回到首页</button>
     </div>
 
     <div v-else-if="!ready" class="card panel loading-card">
       <h2>{{ loadingStage }}</h2>
-      <p class="muted">正在等待实时房间把场景同步过来。这个页面需要服务端和 WebSocket 都正常运行。</p>
+      <p class="muted">{{ editor.isLite ? "正在准备本地场景与撤销历史…" : "正在等待实时房间把场景同步过来。这个页面需要服务端和 WebSocket 都正常运行。" }}</p>
     </div>
 
     <template v-else-if="scene">
       <EditorHeader />
+
+      <div v-if="editor.isLite && editor.pendingRecovery.value" class="alert recovery-bar" role="status">
+        <span>检测到上次未保存的自动恢复草稿{{ editor.pendingRecovery.value.savedAt ? `（${editor.formatClock(editor.pendingRecovery.value.savedAt)}）` : "" }}。</span>
+        <div class="row" style="gap: 8px;">
+          <button class="btn small primary" type="button" @click="editor.restoreRecovery()">恢复上次草稿</button>
+          <button class="btn small" type="button" @click="editor.dismissRecovery()">忽略</button>
+        </div>
+      </div>
+
+      <div v-if="editor.isLite && pendingDroppedScene" class="alert recovery-bar" role="alertdialog">
+        <span>当前场景有未保存修改，是否替换为拖入的「{{ pendingDroppedScene.fileName }}」？</span>
+        <div class="row" style="gap: 8px;">
+          <button class="btn small primary" type="button" @click="saveAndOpenDropped">先保存并打开</button>
+          <button class="btn small danger" type="button" @click="replaceWithDropped">直接替换</button>
+          <button class="btn small" type="button" @click="cancelDropped">取消</button>
+        </div>
+      </div>
+
+      <div v-if="editor.isLite && editor.pendingExternalOpen.value" class="alert recovery-bar" role="alertdialog">
+        <span>当前场景有未保存修改，是否替换为打开的「{{ editor.pendingExternalOpen.value.fileName }}」？</span>
+        <div class="row" style="gap: 8px;">
+          <button class="btn small primary" type="button" @click="editor.saveAndOpenExternal()">先保存并打开</button>
+          <button class="btn small danger" type="button" @click="editor.replaceWithExternal()">直接替换</button>
+          <button class="btn small" type="button" @click="editor.cancelExternalOpen()">取消</button>
+        </div>
+      </div>
+
+      <div
+        v-if="editor.isLite && editor.pendingCloseConfirm.value"
+        class="alert recovery-bar"
+        role="alertdialog"
+        aria-label="未保存退出确认"
+      >
+        <span>当前场景有未保存修改，是否在退出前保存？</span>
+        <div class="row" style="gap: 8px;">
+          <button class="btn small primary" type="button" @click="editor.confirmCloseWithSave()">保存并退出</button>
+          <button class="btn small danger" type="button" @click="editor.confirmCloseDiscard()">不保存退出</button>
+          <button class="btn small" type="button" @click="editor.cancelCloseConfirm()">取消</button>
+        </div>
+      </div>
 
       <p v-if="uiError" class="alert" role="alert">{{ uiError }}</p>
       <div v-if="issues.length" class="alert" role="alert">
@@ -246,7 +394,7 @@ watch(() => editor.path.editing, (editing) => {
       >
         <div class="delete-confirm-head">
           <strong id="delete-title">删除「{{ pendingDelete.label }}」？</strong>
-          <span class="muted delete-confirm-hint">不可撤销{{ editor.localMode ? "" : " · 影响协作者" }}</span>
+          <span class="muted delete-confirm-hint">{{ editor.structuralUndoable ? "删除后可撤销恢复" : (editor.localMode ? "不可撤销" : "不可撤销 · 影响协作者") }}</span>
         </div>
         <div class="delete-confirm-actions">
           <button class="btn small" type="button" @click="cancelDelete">取消 (Esc)</button>
@@ -282,6 +430,17 @@ watch(() => editor.path.editing, (editing) => {
   max-height: 105px;
   overflow: auto;
   box-shadow: var(--paper-shadow-sm);
+}
+.editor-page.external-file-over {
+  outline: 3px dashed var(--accent);
+  outline-offset: -6px;
+}
+.recovery-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .editor-workspace {
   --dock-left: var(--panel-width);

@@ -2,10 +2,9 @@ import { ref } from "vue";
 import type { Scene } from "@xivstrat/diagram-core";
 import {
   setSceneTitle as writeSceneTitle,
-  syncScene,
   updateArena,
 } from "@xivstrat/diagram-editor";
-import { applyStructure, type StructureOp } from "../api";
+import type { StructureOp } from "../api";
 import type { SceneRoom } from "./useSceneRoom";
 import type { EditorSelection } from "./useEditorSelection";
 import type { TimelinePlaybackState } from "./useTimelinePlayback";
@@ -22,7 +21,7 @@ export function useEditorActions(
   selection: EditorSelection,
   playback: TimelinePlaybackState,
 ) {
-  const { scene, uiError, room: connection, editToken, origin } = room;
+  const { scene, uiError, room: connection, origin } = room;
   const { selectedKeyframe } = selection;
   const pendingDelete = ref<PendingDelete | null>(null);
 
@@ -30,15 +29,9 @@ export function useEditorActions(
     pendingDelete.value = null;
   }
 
-  /** 只有首页能直接应用已校验的规划。协作场景即使断线也必须由服务端协调。 */
-  async function commitStructure(candidate: Scene, op: StructureOp): Promise<void> {
-    if (room.localMode) {
-      const draft = connection.value;
-      if (!draft || draft.provider) throw new Error("本地草稿不可用");
-      syncScene(draft.doc, candidate);
-      return;
-    }
-    await applyStructure(id, editToken.value, op);
+  /** 委托当前会话提交结构性操作（协作版走服务端协调，Lite 版直接写入可撤销历史）。 */
+  function commitStructure(candidate: Scene, op: StructureOp): Promise<void> {
+    return room.commitStructure(candidate, op);
   }
 
   function requireDoc(): { doc: NonNullable<SceneRoom["room"]["value"]>["doc"]; keyframeId: string } | null {

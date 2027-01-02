@@ -5,6 +5,8 @@ import { markAssetUnavailable, resolveBackgroundUrl } from "../assets";
 import { drawArenaBackdrop } from "../canvas/backdrop";
 import { DEFAULT_STAGE_THEME, type StageTheme } from "../canvas/theme";
 import { GRID_DIVISIONS } from "../gridSnap";
+import { useEditorHost } from "../platform/host";
+import { isLocalAssetId } from "../platform/localAssets";
 
 const props = withDefaults(
   defineProps<{
@@ -28,9 +30,12 @@ const emit = defineEmits<{
   backgroundLoaded: [loaded: boolean];
 }>();
 
+const host = useEditorHost();
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const canvasSize = ref({ width: 0, height: 0, dpr: 1 });
 const imageTick = ref(0);
+const localResolvedUrl = ref<string | undefined>(undefined);
+let resolveSeq = 0;
 
 interface CachedImage {
   status: "loading" | "loaded" | "error";
@@ -53,7 +58,7 @@ function ensureImage(url: string, isExternal: boolean): HTMLImageElement | null 
     return cached.status === "loaded" ? cached.image : null;
   }
   const image = new Image();
-  image.crossOrigin = "anonymous";
+  if (isExternal) image.crossOrigin = "anonymous";
   image.decoding = "async";
   const entry: CachedImage = { status: "loading", image };
   imageCache.set(url, entry);
@@ -71,13 +76,42 @@ function ensureImage(url: string, isExternal: boolean): HTMLImageElement | null 
   return null;
 }
 
-const backgroundUrl = computed(() => resolveBackgroundUrl(props.arena.background?.assetId));
+watch(
+  () => props.arena.background?.assetId,
+  (rawId) => {
+    const seq = ++resolveSeq;
+    const id = typeof rawId === "string" ? rawId.trim() : "";
+    if (isLocalAssetId(id) && host.resolveLocalAssetUrl) {
+      localResolvedUrl.value = undefined;
+      void host.resolveLocalAssetUrl(id).then(
+        (url) => {
+          if (seq !== resolveSeq) return;
+          localResolvedUrl.value = url ?? undefined;
+        },
+        () => {
+          if (seq !== resolveSeq) return;
+          localResolvedUrl.value = undefined;
+        },
+      );
+    } else {
+      localResolvedUrl.value = undefined;
+    }
+  },
+  { immediate: true },
+);
+
+const isLocalBackground = computed(() => isLocalAssetId(props.arena.background?.assetId));
+const backgroundUrl = computed(() =>
+  isLocalBackground.value
+    ? localResolvedUrl.value
+    : resolveBackgroundUrl(props.arena.background?.assetId),
+);
 
 function draw(): void {
   const canvas = canvasRef.value;
   const { width, height, dpr } = canvasSize.value;
   const extUrl = backgroundUrl.value;
-  const extImage = extUrl ? ensureImage(extUrl, true) : null;
+  const extImage = extUrl ? ensureImage(extUrl, !isLocalBackground.value) : null;
   reportLoaded(Boolean(extImage));
 
   if (!canvas || !(width > 0 && height > 0)) return;

@@ -8,6 +8,8 @@ import {
   parseScene,
   renderSceneJsonSchema,
   renderSceneRulesMarkdown,
+  renderSceneSvg,
+  sampleScene,
   validateScene,
   type ValidationResult,
 } from "../src/index.ts";
@@ -441,6 +443,22 @@ test("场景 JSON Schema 由 Zod 生成，包含版本、必填项与严格对�
   assert.equal(schema.properties.version.const, "diagram/0.2");
   assert.equal(schema.additionalProperties, false);
   assert.deepEqual([...schema.required].sort(), ["arena", "keyframes", "objects", "version"]);
-  assert.equal(schema.properties.objects.minItems, 1);
+  assert.equal(schema.properties.objects.minItems, 0);
   assert.equal(schema.properties.objects.maxItems, 200);
+});
+
+test("0 对象真空白场景通过校验、采样并正常输出 SVG", () => {
+  const blank = parseScene({
+    version: SCENE_VERSION,
+    title: "空白场景",
+    arena: { width: 600, height: 600 },
+    objects: [],
+    keyframes: [{ id: "k0", atMs: 0, states: {} }],
+  });
+  assert.equal(blank.objects.length, 0);
+  const frame = sampleScene(blank, 0);
+  assert.deepEqual(frame.poses, {});
+  const svg = renderSceneSvg(blank, 0);
+  assert.match(svg, /^<svg\b/);
+  assert.match(svg, /<\/svg>$/);
 });

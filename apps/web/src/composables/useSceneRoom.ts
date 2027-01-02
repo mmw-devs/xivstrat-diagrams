@@ -1,11 +1,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { Issue, Scene } from "@xivstrat/diagram-core";
 import { validateScene } from "@xivstrat/diagram-core";
-import { createUndoManager, readScene, replaceScene } from "@xivstrat/diagram-editor";
+import { createUndoManager, readScene, replaceScene, syncScene } from "@xivstrat/diagram-editor";
 import type { Doc, UndoManager } from "yjs";
-import { ApiError, getScene, verifyEditToken } from "../api";
+import { ApiError, applyStructure, getScene, verifyEditToken, type StructureOp } from "../api";
 import { createLocalDraft, storeLocalDraft } from "../localDraft";
 import { parseHashToken } from "../navigation";
+import type { RecoveryDraft } from "../platform/host";
+import type { RecentLocalFile } from "../platform/recentFiles";
 import {
   connectRoom,
   readMembers,
@@ -46,6 +48,13 @@ export function useSceneRoom(id: string) {
   const canUndo = ref(false);
   const canRedo = ref(false);
   const structureBusy = ref(false);
+  const filePath = ref<string | null>(null);
+  const isDirty = ref(false);
+  const pendingRecovery = shallowRef<RecoveryDraft | null>(null);
+  const recentFiles = ref<RecentLocalFile[]>([]);
+  const liteUiRequest = shallowRef<{ kind: "new" | "open" | "export"; seq: number } | null>(null);
+  const pendingCloseConfirm = ref(false);
+  const pendingExternalOpen = shallowRef<{ filePath: string; fileName: string; scene: Scene } | null>(null);
 
   const room = shallowRef<RoomConnection | ReturnType<typeof createLocalDraft> | null>(null);
   let disposed = false;
@@ -190,6 +199,52 @@ export function useSceneRoom(id: string) {
     copyText(agentPrompt.value, "Agent 接入指令");
   }
 
+  /** 只有首页本地草稿能直接应用已校验的规划。协作场景即使断线也必须由服务端协调。 */
+  async function commitStructure(candidate: Scene, op: StructureOp): Promise<void> {
+    if (localMode) {
+      const draft = room.value;
+      if (!draft || draft.provider) throw new Error("本地草稿不可用");
+      syncScene(draft.doc, candidate);
+      return;
+    }
+    await applyStructure(id, editToken.value, op);
+  }
+
+  function loadScene(
+    _scene: Scene,
+    _meta?: { filePath?: string | null; markClean?: boolean },
+  ): boolean {
+    return false;
+  }
+
+  function newBlankScene(_options?: { title?: string; template?: "blank" | "starter" }): void {}
+
+  function markSaved(_filePath?: string | null): void {}
+
+  function restoreRecovery(): void {}
+
+  function dismissRecovery(): void {}
+
+  async function saveCurrentScene(_options?: { saveAs?: boolean }): Promise<boolean> {
+    return false;
+  }
+
+  function requestLiteUi(_kind: "new" | "open" | "export"): void {}
+
+  function forgetRecentFile(_filePath: string): void {}
+
+  async function confirmCloseWithSave(): Promise<void> {}
+
+  async function confirmCloseDiscard(): Promise<void> {}
+
+  function cancelCloseConfirm(): void {}
+
+  async function saveAndOpenExternal(): Promise<void> {}
+
+  function replaceWithExternal(): void {}
+
+  function cancelExternalOpen(): void {}
+
   function bindDocument(doc: Doc): void {
     undoManager = createUndoManager(doc, origin.value);
     undoManager.on("stack-item-added", refreshHistory);
@@ -300,7 +355,16 @@ export function useSceneRoom(id: string) {
 
   return {
     localMode,
+    isLite: false as boolean,
+    structuralUndoable: false as boolean,
     localStored,
+    filePath,
+    isDirty,
+    pendingRecovery,
+    recentFiles,
+    liteUiRequest,
+    pendingCloseConfirm,
+    pendingExternalOpen,
     fatalError,
     loadingStage,
     ready,
@@ -343,7 +407,23 @@ export function useSceneRoom(id: string) {
     updatePresence,
     copyText,
     copyAgentPrompt,
+    commitStructure,
+    loadScene,
+    newBlankScene,
+    markSaved,
+    restoreRecovery,
+    dismissRecovery,
+    saveCurrentScene,
+    requestLiteUi,
+    forgetRecentFile,
+    confirmCloseWithSave,
+    confirmCloseDiscard,
+    cancelCloseConfirm,
+    saveAndOpenExternal,
+    replaceWithExternal,
+    cancelExternalOpen,
   };
 }
 
 export type SceneRoom = ReturnType<typeof useSceneRoom>;
+export type SceneSession = SceneRoom;

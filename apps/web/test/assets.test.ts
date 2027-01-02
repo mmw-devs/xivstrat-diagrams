@@ -47,6 +47,7 @@ test("前端角色选择与画布均使用素材包 0.5.0 离线图标索引与�
 test("背景图 URL 走素材仓库解析，加载失败标记后返回 undefined，联网恢复后重试", () => {
   assert.equal(resolveBackgroundUrl(undefined), undefined);
   assert.equal(resolveBackgroundUrl("   "), undefined);
+  assert.equal(resolveBackgroundUrl("local:0123456789abcdef.png"), undefined);
 
   const relUrl = resolveBackgroundUrl("arenas/m5s-p2.webp");
   assert.equal(relUrl, resolveAssetUrl("arenas/m5s-p2.webp", FALLBACK_ASSET_BASE_URL));

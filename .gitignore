@@ -1,7 +1,11 @@
 node_modules/
 dist/
+dist-lite/
 *.log
 .DS_Store
 .vite/
 coverage/
 apps/server/data/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/schemas/

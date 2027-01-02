@@ -266,7 +266,7 @@ export const sceneSchema = z.strictObject({
   version: z.literal(SCENE_VERSION),
   title: z.string().min(1).max(80).optional(),
   arena: arenaSchema,
-  objects: z.array(objectSchema).min(1).max(200),
+  objects: z.array(objectSchema).min(0).max(200),
   keyframes: z.array(keyframeSchema).min(1).max(500),
   steps: z.array(stepSchema).max(500).optional(),
 });

@@ -29,6 +29,7 @@ export interface ExportPngOptions {
   showHud?: boolean;
   trailMode?: TrailMode;
   activeWindowMs?: number;
+  loadBackgroundBlob?: (assetId: string, signal?: AbortSignal) => Promise<Blob | null>;
   signal?: AbortSignal;
 }
 
@@ -44,6 +45,7 @@ export interface ExportGifOptions {
   showHud?: boolean;
   trailMode?: TrailMode;
   activeWindowMs?: number;
+  loadBackgroundBlob?: (assetId: string, signal?: AbortSignal) => Promise<Blob | null>;
   signal?: AbortSignal;
   onProgress?: (progress: ExportProgress) => void;
 }
@@ -87,11 +89,12 @@ export async function exportScenePng(
     showHud = true,
     trailMode = "off",
     activeWindowMs = 2000,
+    loadBackgroundBlob,
     signal,
   } = options;
 
   throwIfAborted(signal);
-  const assets = await preloadExportAssets(scene, { signal });
+  const assets = await preloadExportAssets(scene, { signal, loadBackgroundBlob });
   try {
     throwIfAborted(signal);
     const layout = computeExportLayout(
@@ -148,6 +151,7 @@ export async function exportSceneGif(
     showHud = true,
     trailMode = "active",
     activeWindowMs = 2000,
+    loadBackgroundBlob,
     signal,
     onProgress,
   } = options;
@@ -158,7 +162,7 @@ export async function exportSceneGif(
 
   onProgress?.({ stage: "assets", completed: 0, total: 1 });
   throwIfAborted(signal);
-  const assets = await preloadExportAssets(scene, { signal });
+  const assets = await preloadExportAssets(scene, { signal, loadBackgroundBlob });
   let worker: Worker | null = null;
   let onAbort: (() => void) | null = null;
 

@@ -15,6 +15,7 @@
 - **实时协作**：无账号编辑链接；普通修改通过 Yjs 实时同步，结构性操作由服务端统一协调；通过校验的修改保存为不可变固定版本。
 - **导出与分享**：在浏览器内导出 GIF、PNG 和 JSON；提供编辑、管理、实时预览与固定版本四类链接。
 - **Agent 接入**：编辑页可生成接入指令，Agent 通过技能文档和 HTTP JSON 接口读取、修改、采样并预览当前实时草稿。
+- **Lite 独立桌面版（Windows / macOS）**：与 Web 全量版同源单码构建，编译期剔除全部协作模块，通过极薄 Tauri v2 壳提供全操作撤销/重做、本地文件工作流、`.xivstrat.json` 文件关联与本地场地背景图支持；详见 [docs/desktop.md](docs/desktop.md)。
 
 ## 快速开始
 
@@ -117,8 +118,9 @@ const svg = renderSceneSvg(scene, 1200);   // 同一时刻的 SVG
 | `apps/web/` | Vue 3 站点：首页本地编辑、编辑页（浮动面板、统一时间轴、素材面板、导出）、实时预览页、固定版本页与管理页；`src/canvas/` 存放三层画布共享代码 |
 | `apps/server/` | Node HTTP + WebSocket 服务：场景 CRUD、结构性操作协调、令牌校验与轮换、实时房间、固定版本保存、SQLite 持久化、Agent 接口与技能文档模板 |
 | `apps/playground/` | 独立的 Vue 3 示例播放器：加载 `examples/swap.scene.json`，支持播放、时间轴与步骤跳转 |
+| `desktop/` | StratBoard Lite 极薄 Tauri v2 桌面壳（独立于根 workspaces，打包 `apps/web/dist-lite`） |
 | `examples/` | 示例场景文件 |
-| `docs/` | 格式与实现说明、协作架构、立项可行性评估 |
+| `docs/` | 格式与实现说明、协作架构、Lite 桌面版说明、立项可行性评估 |
 | `AGENTS.md` | 工程约定与 Agent 修改注意事项 |
 
 依赖方向为 `apps → packages`；`diagram-core` 不引入 DOM 依赖，界面不应自行实现时间插值。
@@ -182,7 +184,12 @@ docker compose down
 | `npm test` | 运行 core、editor、server 与 Web 测试 |
 | `npm run typecheck` | 所有包和应用的类型检查 |
 | `npm run build` | 构建 Web 站点到 `dist` |
-| `npm run check` | typecheck + test + Web 构建，提交前运行 |
+| `npm run dev:lite` | 启动 Lite 无协作前端开发服务器 |
+| `npm run build:lite` | 构建 Lite 无协作前端到 `dist-lite` |
+| `npm run check:lite-bundle` | 校验 `dist-lite` 产物不包含协作代码 |
+| `npm run dev:desktop` | 启动 Tauri v2 桌面开发窗口（需安装 Rust 与 `npm --prefix desktop install`） |
+| `npm run build:desktop` | 构建当前平台的 StratBoard Lite 安装包 |
+| `npm run check` | typecheck + test + Web 构建 + Lite 构建 + Lite 产物洁净度校验，提交前运行 |
 | `npm start` | 由服务端提供 `apps/web/dist`（需先构建） |
 
 CI 在 `.github/workflows/ci.yml` 中使用 Node 24 执行 `npm ci` 与 `npm run check`。测试使用 `node:test` 和 `node:assert/strict`，位于 `packages/*/test/`、`apps/server/test/` 与 `apps/web/test/`。
@@ -203,6 +210,7 @@ CI 在 `.github/workflows/ci.yml` 中使用 Node 24 执行 `npm ci` 与 `npm run
 | --- | --- |
 | [docs/design.md](docs/design.md) | 场景格式、采样、渲染、编辑语义与未做事项 |
 | [docs/architecture.md](docs/architecture.md) | 在线协作与 Agent 接入架构 |
+| [docs/desktop.md](docs/desktop.md) | StratBoard Lite 独立桌面版架构、开发、构建与签名发布说明 |
 | [docs/feasibility.md](docs/feasibility.md) | 立项时的可行性评估 |
 | [AGENTS.md](AGENTS.md) | 工程约定与各模块修改要求 |
 | [apps/server/skill/SKILL.template.md](apps/server/skill/SKILL.template.md) | Agent 技能文档模板（`/api/agent/skill` 在请求时用代码生成的内容渲染） |

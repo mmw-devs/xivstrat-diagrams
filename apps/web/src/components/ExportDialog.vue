@@ -4,9 +4,9 @@ import { getSceneDuration, type Scene } from "@xivstrat/diagram-core";
 import {
   exportSceneGif,
   exportScenePng,
-  triggerBlobDownload,
   type ExportProgress,
 } from "../export/exportMedia";
+import { useEditorHost } from "../platform/host";
 import {
   buildExportFilename,
   buildRangeMarkers,
@@ -37,6 +37,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{ close: [] }>();
+const host = useEditorHost();
 
 const dialogRef = ref<HTMLDialogElement | null>(null);
 const activeTab = ref<ExportTab>("gif");
@@ -196,6 +197,7 @@ async function runExportGif(): Promise<void> {
       showGrid: gifShowGrid.value,
       showHud: gifShowHud.value,
       trailMode: gifTrailMode.value,
+      loadBackgroundBlob: host.loadBackgroundBlob,
       signal: controller.signal,
       onProgress: (p) => {
         progress.value = p;
@@ -243,6 +245,7 @@ async function runExportPng(): Promise<void> {
       showGrid: pngShowGrid.value,
       showHud: pngShowHud.value,
       trailMode: pngTrailMode.value,
+      loadBackgroundBlob: host.loadBackgroundBlob,
       signal: controller.signal,
     });
     warnings.value = result.warnings;
@@ -267,18 +270,42 @@ async function runExportPng(): Promise<void> {
   }
 }
 
-function downloadPreview(): void {
+async function downloadPreview(): Promise<void> {
   if (!preview.value) return;
-  triggerBlobDownload(preview.value.blob, preview.value.filename);
+  const ext = preview.value.kind;
+  const filterName = ext === "gif" ? "GIF 动图" : "PNG 图片";
+  try {
+    await host.saveBlob(preview.value.blob, preview.value.filename, [
+      { name: filterName, extensions: [ext] },
+    ]);
+  } catch (err) {
+    errorMsg.value =
+      err instanceof Error && err.message
+        ? err.message
+        : typeof err === "string" && err.trim()
+          ? err.trim()
+          : "保存导出文件失败";
+  }
 }
 
-function downloadJson(): void {
+async function downloadJson(): Promise<void> {
   if (props.onDownloadJson) {
     props.onDownloadJson();
     return;
   }
   const blob = new Blob([JSON.stringify(props.scene, null, 2)], { type: "application/json" });
-  triggerBlobDownload(blob, buildExportFilename(props.scene, "json"));
+  try {
+    await host.saveBlob(blob, buildExportFilename(props.scene, "json"), [
+      { name: "JSON 文件", extensions: ["json"] },
+    ]);
+  } catch (err) {
+    errorMsg.value =
+      err instanceof Error && err.message
+        ? err.message
+        : typeof err === "string" && err.trim()
+          ? err.trim()
+          : "保存 JSON 文件失败";
+  }
 }
 
 function switchTab(tab: ExportTab): void {

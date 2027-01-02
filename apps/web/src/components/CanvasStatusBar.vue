@@ -6,6 +6,8 @@ defineProps<{ sameFrameEditorCount: number }>();
 
 const {
   scene,
+  isLite,
+  isDirty,
   localMode,
   localStored,
   synced,
@@ -52,7 +54,7 @@ const {
       <span v-if="selectedObject && sortedKeyframes.length < 2">添加关键帧后可绘制路径</span>
       <span v-else-if="snapEnabled" class="gesture">吸附到网格交点 · 按住 Alt 自由移动</span>
       <span v-else class="gesture">拖动对象调整站位 · Shift 多选 · ? 快捷键</span>
-      <span class="mobile-status">{{ localMode ? (localStored ? '本标签页暂存' : '无法暂存，请导出') : (synced ? '已连接' : '正在重连') }}</span>
+      <span class="mobile-status">{{ isLite ? (isDirty ? '未保存' : '已保存') : (localMode ? (localStored ? '本标签页暂存' : '无法暂存，请导出') : (synced ? '已连接' : '正在重连')) }}</span>
     </template>
     <span class="zoom-controls" role="group" aria-label="画布缩放">
       <button type="button" class="zoom-btn" title="缩小 (-)" aria-label="缩小画布" @click="viewport.zoomOut()">−</button>
