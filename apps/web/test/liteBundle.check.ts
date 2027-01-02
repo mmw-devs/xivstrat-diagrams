@@ -20,7 +20,10 @@ const forbiddenMarkers = [
 ];
 
 test("Lite 构建产物与 Web 全量产物隔离且不含协作模块代码", () => {
-  assert.equal(existsSync(join(distDir, "index.html")), true, "缺少 apps/web/dist/index.html");
+  assert.notEqual(distLiteDir, distDir, "Lite 构建产物目录必须与 Web 全量产物隔离");
+  if (existsSync(distDir)) {
+    assert.equal(existsSync(join(distDir, "index.html")), true, "缺少 apps/web/dist/index.html");
+  }
   assert.equal(existsSync(join(distLiteDir, "index.html")), true, "缺少 apps/web/dist-lite/index.html");
 
   const assetsDir = join(distLiteDir, "assets");

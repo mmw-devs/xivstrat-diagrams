@@ -6,6 +6,8 @@ on:
     paths:
       - "desktop/**"
       - "apps/web/src/platform/**"
+      - "apps/web/vite.config.ts"
+      - "apps/web/test/liteBundle.check.ts"
       - ".github/workflows/desktop-build.yml"
   push:
     tags:
