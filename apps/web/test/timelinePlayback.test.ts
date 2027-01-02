@@ -362,6 +362,34 @@ test("智能 Space、Shift+Space 与同类软件标准时间轴/编辑快捷键�
   browser.dispatchEvent(keyEvent("keydown", { code: "Escape", key: "Escape" }));
   assert.equal(editor.contextMenu.state.value.open, false);
 
+  // Ctrl+Shift+L 锁定后 Delete 不触发删除确认，再按一次解锁
+  editor.selectObject(objId);
+  browser.dispatchEvent(keyEvent("keydown", { key: "L", ctrlKey: true, shiftKey: true }));
+  await nextTick();
+  assert.equal(editor.selectedObject.value?.locked, true);
+  browser.dispatchEvent(keyEvent("keydown", { code: "Delete", key: "Delete" }));
+  assert.equal(editor.pendingDelete.value, null);
+  browser.dispatchEvent(keyEvent("keydown", { key: "L", ctrlKey: true, shiftKey: true }));
+  await nextTick();
+  assert.equal(editor.selectedObject.value?.locked, undefined);
+
+  // 删除确认态支持 Esc 取消 与 Enter 直接确认
+  const countBeforeDelete = editor.objects.value.length;
+  editor.selectObject(objId);
+  editor.removeSelectedObject();
+  assert.ok(editor.pendingDelete.value);
+  browser.dispatchEvent(keyEvent("keydown", { code: "Escape", key: "Escape" }));
+  assert.equal(editor.pendingDelete.value, null);
+  assert.equal(editor.objects.value.length, countBeforeDelete);
+
+  editor.removeSelectedObject();
+  assert.ok(editor.pendingDelete.value);
+  browser.dispatchEvent(keyEvent("keydown", { code: "Enter", key: "Enter" }));
+  await nextTick();
+  await Promise.resolve();
+  assert.equal(editor.pendingDelete.value, null);
+  assert.equal(editor.objects.value.length, countBeforeDelete - 1);
+
   unmount();
 });
 

@@ -577,8 +577,8 @@ onBeforeUnmount(() => {
   top: -5px;
   bottom: -5px;
   border-radius: 999px;
-  background: rgba(81, 77, 198, 0.22);
-  border: 1px solid rgba(81, 77, 198, 0.45);
+  background: rgba(15, 118, 110, 0.26);
+  border: 1px solid rgba(15, 118, 110, 0.6);
   pointer-events: none;
 }
 .track-progress {
@@ -713,7 +713,7 @@ onBeforeUnmount(() => {
   background: var(--accent-soft);
   color: var(--accent-strong);
   font-weight: 600;
-  box-shadow: 0 0 0 2px #514dc62a;
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.28);
 }
 .timeline-node.active .step-pill b {
   background: var(--accent);

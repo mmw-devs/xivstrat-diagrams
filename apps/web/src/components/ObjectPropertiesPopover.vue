@@ -30,9 +30,11 @@ const {
 const popoverRef = ref<HTMLElement | null>(null);
 const dragOffset = ref({ x: 0, y: 0 });
 const isDragging = ref(false);
-const popoverSize = ref({ width: 268, height: 380 });
+const popoverSize = ref({ width: 248, height: 280 });
 const resizeTick = ref(0);
 const frozenAnchor = ref<{ x: number; y: number } | null>(null);
+let popoverObserver: ResizeObserver | null = null;
+let measureRafId = 0;
 
 const visible = computed(
   () =>
@@ -82,20 +84,59 @@ watch(selectedObjectId, () => {
   dragOffset.value = { x: 0, y: 0 };
   if (playback.playing.value) frozenAnchor.value = currentScreenAnchor();
   else frozenAnchor.value = null;
-  void nextTick(measurePopover);
+  void nextTick(() => {
+    observePopover(popoverRef.value);
+    scheduleMeasure();
+  });
 });
 
+watch(
+  [() => selectedObject.value?.group, () => editor.transitionMode.value, () => selectedObjectIds.value.length],
+  () => {
+    void nextTick(() => {
+      observePopover(popoverRef.value);
+      scheduleMeasure();
+    });
+  },
+);
+
 watch(visible, (next) => {
-  if (next) void nextTick(measurePopover);
+  if (next) {
+    void nextTick(() => {
+      observePopover(popoverRef.value);
+      scheduleMeasure();
+    });
+  }
 });
 
 function measurePopover(): void {
   const el = popoverRef.value;
   if (!el) return;
   const rect = el.getBoundingClientRect();
-  if (rect.width > 0 && rect.height > 0) {
-    popoverSize.value = { width: Math.round(rect.width), height: Math.round(rect.height) };
+  if (!(rect.width > 0 && rect.height > 0)) return;
+  const head = el.querySelector<HTMLElement>(".popover-head");
+  const body = el.querySelector<HTMLElement>(".popover-body");
+  const headHeight = head ? head.getBoundingClientRect().height : 30;
+  const nextW = Math.round(rect.width);
+  const nextH = body ? Math.ceil(headHeight + body.scrollHeight + 2) : Math.round(rect.height);
+  if (
+    Math.abs(nextW - popoverSize.value.width) > 1 ||
+    Math.abs(nextH - popoverSize.value.height) > 1
+  ) {
+    popoverSize.value = { width: nextW, height: nextH };
   }
+}
+
+function scheduleMeasure(): void {
+  if (typeof requestAnimationFrame === "undefined") {
+    measurePopover();
+    return;
+  }
+  if (measureRafId) cancelAnimationFrame(measureRafId);
+  measureRafId = requestAnimationFrame(() => {
+    measureRafId = 0;
+    measurePopover();
+  });
 }
 
 const layout = computed(() => {
@@ -129,10 +170,9 @@ const layout = computed(() => {
       }
     }
     let bottomObstacleTop = wsRect.bottom;
-    for (const selector of ['[data-panel-id="timeline"]', ".canvas-status"]) {
-      const obstacle = workspaceEl.querySelector<HTMLElement>(selector);
-      if (!obstacle) continue;
-      const oRect = obstacle.getBoundingClientRect();
+    const timelinePanel = workspaceEl.querySelector<HTMLElement>('[data-panel-id="timeline"]');
+    if (timelinePanel) {
+      const oRect = timelinePanel.getBoundingClientRect();
       if (oRect.height > 0 && oRect.top - wsRect.top > wsRect.height * 0.35) {
         bottomObstacleTop = Math.min(bottomObstacleTop, oRect.top);
       }
@@ -174,7 +214,7 @@ const layout = computed(() => {
     left: base.left + dragOffset.value.x,
     top: base.top + dragOffset.value.y,
     placement: base.placement,
-    maxHeight: Math.min(470, base.maxHeight),
+    maxHeight: Math.min(540, base.maxHeight),
   };
 });
 
@@ -222,13 +262,34 @@ function onResize(): void {
   resizeTick.value += 1;
 }
 
+function observePopover(el: HTMLElement | null): void {
+  popoverObserver?.disconnect();
+  popoverObserver = null;
+  if (!el || typeof ResizeObserver === "undefined") return;
+  popoverObserver = new ResizeObserver(() => scheduleMeasure());
+  popoverObserver.observe(el);
+  const bodyChild = el.querySelector<HTMLElement>(".popover-body")?.firstElementChild;
+  if (bodyChild) popoverObserver.observe(bodyChild);
+  scheduleMeasure();
+}
+
+watch(popoverRef, (el) => {
+  observePopover(el);
+});
+
 onMounted(() => {
   window.addEventListener("resize", onResize);
-  void nextTick(measurePopover);
+  void nextTick(() => observePopover(popoverRef.value));
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", onResize);
+  if (measureRafId && typeof cancelAnimationFrame !== "undefined") {
+    cancelAnimationFrame(measureRafId);
+    measureRafId = 0;
+  }
+  popoverObserver?.disconnect();
+  popoverObserver = null;
 });
 </script>
 
@@ -237,7 +298,7 @@ onBeforeUnmount(() => {
     v-if="visible && selectedObject && layout"
     ref="popoverRef"
     class="object-popover glass-surface"
-    :class="{ 'is-dragging-panel': isDragging }"
+    :class="{ 'is-dragging-panel': isDragging, 'is-locked': !!selectedObject.locked }"
     :data-placement="layout.placement"
     :style="{ left: layout.left + 'px', top: layout.top + 'px', maxHeight: layout.maxHeight + 'px' }"
     aria-label="对象属性"
@@ -276,20 +337,27 @@ onBeforeUnmount(() => {
 .object-popover {
   position: absolute;
   z-index: 28;
-  width: 268px;
-  max-height: min(62vh, 470px);
+  width: var(--panel-width);
+  max-height: min(72vh, 540px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--panel-radius);
+}
+.object-popover.is-locked {
+  border-color: rgba(217, 119, 6, 0.72);
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.25), var(--paper-shadow);
+}
+.object-popover.is-locked .popover-head {
+  border-bottom-color: rgba(217, 119, 6, 0.28);
 }
 .popover-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex: none;
-  height: 34px;
-  padding: 0 8px 0 12px;
+  height: var(--panel-head-height);
+  padding: var(--panel-head-padding);
   border-bottom: 1px solid var(--paper-border);
   background: var(--paper-bg-soft);
 }
@@ -297,6 +365,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 600;
   color: var(--text);
+  letter-spacing: 0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -328,7 +397,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 12px;
+  padding: var(--panel-body-padding);
 }
 @media (max-width: 920px) {
   .object-popover { display: none; }

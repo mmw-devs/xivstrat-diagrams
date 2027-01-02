@@ -116,6 +116,86 @@ test("对象与关键帧语义校验", () => {
       ),
     ).includes("ring-radius"),
   );
+  assert.ok(
+    failingCodes(
+      mutated((scene) =>
+        scene.objects.push({
+          id: "arc_bad",
+          kind: "shape",
+          shape: "arc",
+          innerRadius: 50,
+          outerRadius: 40,
+          angle: 90,
+        }),
+      ),
+    ).includes("ring-radius"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) =>
+        scene.objects.push({
+          id: "bad_color",
+          kind: "shape",
+          shape: "circle",
+          radius: 30,
+          color: "red",
+        }),
+      ),
+    ).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) =>
+        scene.objects.push({
+          id: "bad_opacity",
+          kind: "shape",
+          shape: "circle",
+          radius: 30,
+          opacity: 150,
+        }),
+      ),
+    ).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) =>
+        scene.objects.push({
+          id: "bad_sides",
+          kind: "shape",
+          shape: "polygon",
+          radius: 30,
+          sides: 2,
+        }),
+      ),
+    ).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) =>
+        scene.objects.push({
+          id: "bad_count",
+          kind: "shape",
+          shape: "stack",
+          radius: 30,
+          count: 8,
+        }),
+      ),
+    ).includes("schema"),
+  );
+  assert.ok(
+    failingCodes(
+      mutated((scene) =>
+        scene.objects.push({
+          id: "bad_spokes",
+          kind: "shape",
+          shape: "starburst",
+          radius: 60,
+          spokes: 20,
+          spokeWidth: 10,
+        }),
+      ),
+    ).includes("schema"),
+  );
 });
 
 test("过渡语义校验", () => {
@@ -318,6 +398,21 @@ test("对象可选 group 编组字段支持合法值并拒绝空串与超长名�
   );
   assert.ok(
     failingCodes(mutated((s) => (s.objects[0].group = "a".repeat(25)))).includes("schema"),
+  );
+});
+
+test("对象可选 locked 字段接受布尔值并拒绝非布尔值", () => {
+  const valid = parseScene(
+    mutated((s) => {
+      s.objects[0].locked = true;
+      s.objects[1].locked = false;
+    }),
+  );
+  assert.equal(valid.objects[0]?.locked, true);
+  assert.equal(valid.objects[1]?.locked, false);
+
+  assert.ok(
+    failingCodes(mutated((s) => (s.objects[0].locked = "yes"))).includes("schema"),
   );
 });
 

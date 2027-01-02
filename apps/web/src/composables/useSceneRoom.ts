@@ -126,7 +126,7 @@ export function useSceneRoom(id: string) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${id || "xivstrat"}-draft-${Date.now()}.json`;
+    link.download = `${id || "stratboard"}-draft-${Date.now()}.json`;
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 3000);

@@ -61,6 +61,7 @@ const objectBase = {
   tone: z.enum(TONES).optional(),
   layer: z.number().int().min(-999).max(999).optional(),
   group: z.string().min(1).max(24).optional(),
+  locked: z.boolean().optional(),
 };
 
 const actorSchema = z.strictObject({
@@ -76,9 +77,18 @@ const labelSchema = z.strictObject({
   text: z.string().min(1).max(80),
 });
 
-const shapeBase = { ...objectBase, kind: z.literal("shape") };
+const shapeBase = {
+  ...objectBase,
+  kind: z.literal("shape"),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "颜色需为 6 位十六进制值，如 #fc972b")
+    .optional(),
+  opacity: z.number().min(0).max(100).optional(),
+  hollow: z.boolean().optional(),
+};
 
-/** 受控图元：几何尺寸在对象定义上固定，随状态变化的只有位置、朝向与显隐。 */
+/** 受控图元：几何尺寸与样式在对象定义上固定，随状态变化的只有位置、朝向与显隐。 */
 export const shapeSchema = z.union([
   z.strictObject({
     ...shapeBase,
@@ -103,6 +113,98 @@ export const shapeSchema = z.union([
     length: z.number().positive(),
     width: z.number().positive(),
     arrow: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("rect"),
+    width: z.number().positive(),
+    height: z.number().positive(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("arc"),
+    innerRadius: z.number().positive(),
+    outerRadius: z.number().positive(),
+    angle: z.number().positive().max(360),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("polygon"),
+    radius: z.number().positive(),
+    sides: z.number().int().min(3).max(12),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("triangle"),
+    width: z.number().positive(),
+    height: z.number().positive(),
+    right: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("stack"),
+    radius: z.number().positive(),
+    count: z.number().int().min(1).max(4).optional(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("line-stack"),
+    width: z.number().positive(),
+    height: z.number().positive(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("knockback"),
+    radius: z.number().positive(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("line-knockback"),
+    width: z.number().positive(),
+    height: z.number().positive(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("line-knock-away"),
+    width: z.number().positive(),
+    height: z.number().positive(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("proximity"),
+    radius: z.number().positive(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("tower"),
+    radius: z.number().positive(),
+    count: z.number().int().min(1).max(4).optional(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("eye"),
+    radius: z.number().positive(),
+    invert: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("exaflare"),
+    radius: z.number().positive(),
+    length: z.number().int().min(1).max(12),
+    spacing: z.number().min(20).max(200).optional(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("starburst"),
+    radius: z.number().positive(),
+    spokes: z.number().int().min(3).max(16),
+    spokeWidth: z.number().positive(),
+  }),
+  z.strictObject({
+    ...shapeBase,
+    shape: z.literal("rotate"),
+    radius: z.number().positive(),
+    direction: z.enum(["cw", "ccw"]),
   }),
 ]);
 

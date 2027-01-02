@@ -7,6 +7,7 @@ import {
   type TrajectoryPoint,
   type TrajectorySegment,
 } from "@xivstrat/diagram-core";
+import { getStagePalette, type StageSurface } from "./canvas/theme.ts";
 
 export type TrailMode = "off" | "selected" | "active" | "all";
 
@@ -42,33 +43,27 @@ function defaultToneForObject(object: SceneObject): Tone {
   return "neutral";
 }
 
-const TRAIL_BRIGHT_COLORS: Record<Tone, string> = {
-  "team-a": "#2dd4bf",
-  "team-b": "#fbbf24",
-  danger: "#fb7185",
-  warning: "#fcd34d",
-  info: "#60a5fa",
-  neutral: "#cbd5e1",
-  boss: "#c084fc",
-};
-
-export function trailColorForObject(object: SceneObject): string {
+export function trailColorForObject(object: SceneObject, surface: StageSurface = "dark"): string {
   const tone = object.tone ?? defaultToneForObject(object);
-  return TRAIL_BRIGHT_COLORS[tone] ?? TONE_STYLES[tone].fill;
+  return getStagePalette(surface).trailColors[tone] ?? TONE_STYLES[tone].fill;
 }
 
 /**
  * 为场景中所有存在运动段的对象预先采样轨迹，供 Canvas 尾迹层复用。
  * 播放 60fps 期间只需裁剪缓存点，避免每帧重新执行样条与弧长采样。
  */
-export function buildSceneTrails(scene: Scene, stepMs = 40): ObjectTrailCache[] {
+export function buildSceneTrails(
+  scene: Scene,
+  stepMs = 40,
+  surface: StageSurface = "dark",
+): ObjectTrailCache[] {
   const caches: ObjectTrailCache[] = [];
   for (const object of scene.objects) {
     const segments = sampleObjectTrajectory(scene, object.id, { stepMs });
     if (segments.length === 0) continue;
     caches.push({
       objectId: object.id,
-      color: trailColorForObject(object),
+      color: trailColorForObject(object, surface),
       segments,
     });
   }

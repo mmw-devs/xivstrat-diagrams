@@ -4,7 +4,27 @@ import { actorRoleLabel } from "../assets";
 export function objectKindLabel(object: SceneObject): string {
   if (object.kind === "actor") return actorRoleLabel(object.role);
   if (object.kind === "label") return "文字";
-  return { circle: "圆形", ring: "环形", sector: "扇形", line: "线段" }[object.shape];
+  if (object.shape === "triangle") return object.right ? "直角三角" : "三角形";
+  if (object.shape === "rotate") return object.direction === "ccw" ? "逆时针" : "顺时针";
+  return {
+    circle: "圆形",
+    ring: "环形",
+    sector: "扇形",
+    line: "线段",
+    rect: "矩形",
+    arc: "扇环",
+    polygon: "多边形",
+    stack: "分摊",
+    "line-stack": "直线分摊",
+    knockback: "击退",
+    "line-knockback": "直线击退",
+    "line-knock-away": "双侧击退",
+    proximity: "距离衰减",
+    tower: "踩塔",
+    eye: "视线",
+    exaflare: "地火",
+    starburst: "星芒",
+  }[object.shape];
 }
 
 export function objectDisplay(object: SceneObject): string {

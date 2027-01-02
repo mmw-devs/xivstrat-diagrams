@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useEditorContext } from "../composables/editorContext";
 import { objectDisplay } from "../composables/editorLabels";
+import { MAX_WAYPOINTS } from "../pathGeometry";
 import type { TrailMode } from "../trails";
 import ArenaSettingsPanel from "./ArenaSettingsPanel.vue";
 import UiIcon from "./UiIcon.vue";
@@ -13,6 +14,7 @@ const props = defineProps<{
   trailMode: TrailMode;
   effectiveTrailMode: TrailMode;
   editable: boolean;
+  sameFrameEditorCount?: number;
 }>();
 
 const emit = defineEmits<{
@@ -29,13 +31,33 @@ const {
   selectedKeyframeId,
   selectedKeyframe,
   selectedObject,
+  selectedObjectIds,
   path,
   playback,
   dragging,
+  previewOffset,
   snapEnabled,
+  viewport,
   floatingPanels,
   contextMenu,
 } = useEditorContext();
+
+const arenaSizeText = computed(() =>
+  scene.value ? `${scene.value.arena.width} × ${scene.value.arena.height}` : "",
+);
+
+const statusPillText = computed(() => {
+  if (props.routing) return "";
+  if (previewOffset.value) return `Δ ${previewOffset.value.x}, ${previewOffset.value.y}`;
+  if (playback.playing.value) return "播放中";
+  if (playback.isBetweenKeyframes.value && playback.nearbyAutoSnapKeyframe.value) {
+    return `吸附 ${(playback.nearbyAutoSnapKeyframe.value.atMs / 1000).toFixed(2)}s`;
+  }
+  if (playback.isBetweenKeyframes.value) return "自动插帧";
+  if (selectedObjectIds.value.length > 1) return `已选 ${selectedObjectIds.value.length}`;
+  if ((props.sameFrameEditorCount ?? 0) > 0) return `${props.sameFrameEditorCount} 人同帧`;
+  return "";
+});
 
 const arenaMenuOpen = ref(false);
 const arenaTriggerRef = ref<HTMLButtonElement | null>(null);
@@ -172,6 +194,16 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
         @click="path.setCurve(path.curve === 'smooth' ? 'polyline' : 'smooth')">曲线</button>
       <button class="btn small flat" title="删除选中的途经点（Delete）" :disabled="path.selected < 0" @click="path.remove()">删除点</button>
       <button class="btn small flat" title="清空途经点并恢复直线移动" :disabled="!path.segment.via.length" @click="path.commit([])">清空</button>
+      <label class="point-count mono" title="重叠时可选择要拖动的点">
+        {{ path.segment.via.length }}/{{ MAX_WAYPOINTS }}
+        <template v-if="path.segment.via.length && path.tool === 'points'">
+          <span aria-hidden="true">▾</span>
+          <select v-model.number="path.selected" aria-label="选择路径控制点" @change="($event.target as HTMLSelectElement).blur()">
+            <option :value="-1">终点</option>
+            <option v-for="(point, i) in path.segment.via" :key="i" :value="i">途经点 {{ i + 1 }} ({{ point.join('，') }})</option>
+          </select>
+        </template>
+      </label>
       <span class="spacer"></span>
     </template>
     <template v-else>
@@ -227,13 +259,20 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
         :class="{ active: arenaMenuOpen }"
         :aria-expanded="arenaMenuOpen"
         aria-haspopup="true"
-        title="场地与背景设置"
+        :title="arenaSizeText ? `场地与背景设置（${arenaSizeText}）` : '场地与背景设置'"
         @click.stop="toggleArenaMenu"
       >
         <span>场地</span>
         <span v-if="hasArenaCustom" class="arena-dot" aria-hidden="true"></span>
         <UiIcon name="down" :size="13" />
       </button>
+      <span v-if="statusPillText" class="toolbar-status-pill" role="status">{{ statusPillText }}</span>
+      <i class="toolbar-divider" aria-hidden="true"></i>
+      <span class="zoom-controls" role="group" aria-label="画布缩放">
+        <button type="button" class="zoom-btn" title="缩小 (-)" aria-label="缩小画布" @click="blurOnMouseClick($event); viewport.zoomOut()">−</button>
+        <button type="button" class="zoom-btn mono" title="点击重置缩放与平移 (0)" aria-label="重置视图" @click="blurOnMouseClick($event); viewport.resetViewport()">{{ viewport.zoomPercent.value }}%</button>
+        <button type="button" class="zoom-btn" title="放大 (+)" aria-label="放大画布" @click="blurOnMouseClick($event); viewport.zoomIn()">+</button>
+      </span>
       <button class="btn flat icon focus-btn" :aria-pressed="focused" title="切换专注模式" aria-label="专注模式" @click="blurOnMouseClick($event); emit('focusMode')">
         <UiIcon :name="focused ? 'shrink' : 'expand'" />
       </button>
@@ -249,7 +288,7 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
         @pointerdown.stop
       >
         <div class="arena-dd-head">
-          <strong>场地与网格</strong>
+          <strong>场地与网格<span v-if="arenaSizeText" class="arena-dd-size mono"> · {{ arenaSizeText }}</span></strong>
           <button type="button" class="arena-dd-close" aria-label="关闭场地设置" @click="closeArenaMenu">
             <UiIcon name="close" :size="14" />
           </button>
@@ -289,7 +328,7 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
 .frame-nav { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
 .nav-btn { min-width: 28px; min-height: 28px; padding: 4px; }
 .frame-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--accent-strong); min-width: 0; max-width: 16em; }
-.frame-badge b { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; background: var(--accent); color: #fff; border-radius: 5px; font-size: 12px; flex: none; }
+.frame-badge b { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; background: var(--ink); color: #fffdf8; border-radius: 5px; font-size: 12px; flex: none; }
 .frame-badge-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snap-toggle, .trail-toggle { color: var(--muted); background: transparent; }
 .snap-toggle[aria-pressed=true], .trail-toggle[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
@@ -317,6 +356,47 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
   border-radius: 14px;
 }
 .arena-dd-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.arena-dd-size { font-size: 11px; font-weight: 500; color: var(--muted); }
+.toolbar-divider { height: 18px; margin: 0 2px; border-left: 1px solid var(--paper-border); flex: none; }
+.toolbar-status-pill {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border: 1px solid var(--accent-border);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.zoom-controls { display: inline-flex; align-items: center; gap: 1px; flex: none; }
+.zoom-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 5px;
+  padding: 2px 5px;
+  min-width: 22px;
+  font-size: 11.5px;
+  line-height: 18px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.zoom-btn:hover { background: var(--surface-soft); border-color: var(--border); color: var(--text); }
+.point-count {
+  position: relative;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.point-count:has(select) { text-decoration: underline dotted; text-underline-offset: 2px; }
+.point-count select { position: absolute; inset: -4px 0; width: 100%; height: calc(100% + 8px); opacity: 0; cursor: pointer; }
+.point-count:focus-within { outline: 2px solid var(--accent); }
 .arena-dd-close { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .arena-dd-close:hover { background: rgba(60, 50, 41, 0.08); color: var(--text); }
 .arena-dd-toggles { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }

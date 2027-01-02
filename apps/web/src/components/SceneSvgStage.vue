@@ -70,6 +70,7 @@ function round3(value: number): number {
       :class="{
         'is-selected': selectedSet.has(entry.object.id),
         'is-primary': entry.object.id === primarySelectedId && selectedIds.length > 1,
+        'is-locked': !!entry.object.locked,
       }"
       :style="{ display: frame.poses[entry.object.id]?.visible ? undefined : 'none' }"
     >

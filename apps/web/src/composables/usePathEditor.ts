@@ -27,6 +27,7 @@ export function usePathEditor(room: SceneRoom, selection: EditorSelection, canva
 
   const unavailable = computed(() => {
     if (!selectedObjectId.value) return "请先选择一个对象";
+    if (selection.selectedObject.value?.locked) return "对象已锁定，请先解锁";
     if (sortedKeyframes.value.length < 2) return "请先在时间轴添加关键帧";
     if (canvasMode.isPreviewing.value) return "请先返回编辑";
     if (room.issues.value.length) return "请先处理草稿校验问题";
@@ -77,6 +78,9 @@ export function usePathEditor(room: SceneRoom, selection: EditorSelection, canva
   watch([selectedObjectId, selectedKeyframeId], finish, { flush: "sync" });
   watch(signature, () => { selected.value = -1; }, { flush: "sync" });
   watch(segment, (value) => { if (!value) finish(); });
+  watch(() => selection.selectedObject.value?.locked, (locked) => {
+    if (locked) finish();
+  }, { flush: "sync" });
 
   function begin() {
     if (unavailable.value) return;

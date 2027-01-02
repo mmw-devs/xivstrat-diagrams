@@ -31,7 +31,7 @@ const visibleShape = computed(() => {
   const shape = shapeObject.value;
   const pose = activePose.value;
   const current = scene.value;
-  if (!shape || !pose || !pose.visible || !current || !selectedKeyframe.value) return null;
+  if (!shape || shape.locked || !pose || !pose.visible || !current || !selectedKeyframe.value) return null;
   return { shape, pose, arena: current.arena, keyframeId: selectedKeyframe.value.id };
 });
 
@@ -57,13 +57,33 @@ const handles = computed<HandleDef[]>(() => {
   const center: Point = [pose.x, pose.y];
   const list: HandleDef[] = [];
 
-  if (shape.shape === "circle") {
+  if (
+    shape.shape === "circle" ||
+    shape.shape === "stack" ||
+    shape.shape === "knockback" ||
+    shape.shape === "proximity" ||
+    shape.shape === "tower" ||
+    shape.shape === "eye" ||
+    shape.shape === "rotate"
+  ) {
     const [hx, hy] = [pose.x + shape.radius, pose.y];
     list.push({ id: "radius", kind: "radius", x: hx, y: hy, label: "拖动调整半径" });
   } else if (shape.shape === "ring") {
     list.push({ id: "outer", kind: "outerRadius", x: pose.x + shape.outerRadius, y: pose.y, label: "拖动调整外半径" });
     list.push({ id: "inner", kind: "innerRadius", x: pose.x - shape.innerRadius, y: pose.y, label: "拖动调整内半径" });
-  } else if (shape.shape === "sector") {
+  } else if (shape.shape === "arc") {
+    const [ox, oy] = polarOffset(center, shape.outerRadius, pose.rotation);
+    const [ix, iy] = polarOffset(center, shape.innerRadius, pose.rotation);
+    const [rx, ry] = polarOffset(center, shape.outerRadius + 26, pose.rotation);
+    list.push({ id: "outer", kind: "outerRadius", x: ox, y: oy, label: "拖动调整外半径" });
+    list.push({ id: "inner", kind: "innerRadius", x: ix, y: iy, label: "拖动调整内半径" });
+    list.push({ id: "rotate", kind: "rotate", x: rx, y: ry, label: "拖动旋转（Shift 吸附 15°）" });
+  } else if (
+    shape.shape === "sector" ||
+    shape.shape === "polygon" ||
+    shape.shape === "exaflare" ||
+    shape.shape === "starburst"
+  ) {
     const [sx, sy] = polarOffset(center, shape.radius, pose.rotation);
     const [rx, ry] = polarOffset(center, shape.radius + 26, pose.rotation);
     list.push({ id: "radius", kind: "radius", x: sx, y: sy, label: "拖动调整半径" });
@@ -73,6 +93,19 @@ const handles = computed<HandleDef[]>(() => {
     const [lx, ly] = polarOffset(center, halfLen, pose.rotation);
     const [rx, ry] = polarOffset(center, halfLen + 26, pose.rotation);
     list.push({ id: "length", kind: "length", x: lx, y: ly, label: "拖动调整长度" });
+    list.push({ id: "rotate", kind: "rotate", x: rx, y: ry, label: "拖动旋转（Shift 吸附 15°）" });
+  } else if (
+    shape.shape === "rect" ||
+    shape.shape === "triangle" ||
+    shape.shape === "line-stack" ||
+    shape.shape === "line-knockback" ||
+    shape.shape === "line-knock-away"
+  ) {
+    const [wx, wy] = polarOffset(center, shape.width / 2, pose.rotation + 90);
+    const [hx, hy] = polarOffset(center, shape.height / 2, pose.rotation + 180);
+    const [rx, ry] = polarOffset(center, shape.height / 2 + 26, pose.rotation);
+    list.push({ id: "width", kind: "width", x: wx, y: wy, label: "拖动调整宽度" });
+    list.push({ id: "height", kind: "height", x: hx, y: hy, label: "拖动调整高度" });
     list.push({ id: "rotate", kind: "rotate", x: rx, y: ry, label: "拖动旋转（Shift 吸附 15°）" });
   }
   return list;
@@ -153,17 +186,21 @@ function moveHandle(event: PointerEvent): void {
     return;
   }
 
-  const patch = computeShapeResize(ctx.shape, state.kind, state.center, point);
+  const patch = computeShapeResize(ctx.shape, state.kind, state.center, point, ctx.pose.rotation);
   if (!patch) return;
   updateObject(connection.doc, state.objectId, patch, { origin: origin.value });
   const [label, value] =
     state.kind === "length"
       ? ["长度", patch.length]
-      : state.kind === "innerRadius"
-        ? ["内半径", patch.innerRadius]
-        : state.kind === "outerRadius"
-          ? ["外半径", patch.outerRadius]
-          : ["半径", patch.radius];
+      : state.kind === "width"
+        ? ["宽度", patch.width]
+        : state.kind === "height"
+          ? ["高度", patch.height]
+          : state.kind === "innerRadius"
+            ? ["内半径", patch.innerRadius]
+            : state.kind === "outerRadius"
+              ? ["外半径", patch.outerRadius]
+              : ["半径", patch.radius];
   readout.value = {
     text: `${label} ${value}`,
     xPct: clamp((point[0] / ctx.arena.width) * 100, 6, 94),

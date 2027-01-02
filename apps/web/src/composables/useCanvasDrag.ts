@@ -130,7 +130,8 @@ export function useCanvasDrag(
     const group = target.closest("[data-id]");
     const id = group?.getAttribute("data-id") ?? "";
     if (!id) return "";
-    return selection.objects.value.some((object) => object.id === id) ? id : "";
+    const found = selection.objects.value.find((object) => object.id === id);
+    return found && !found.locked ? id : "";
   }
 
   function applyPreviewTransform(): void {
@@ -177,6 +178,7 @@ export function useCanvasDrag(
     if (!frame) return [];
     return selection.objects.value
       .filter((object) => {
+        if (object.locked) return false;
         const pose = frame.poses[object.id];
         return !!pose && pose.visible && pose.x >= minX && pose.x <= maxX && pose.y >= minY && pose.y <= maxY;
       })
@@ -270,6 +272,8 @@ export function useCanvasDrag(
       const frame = playback.displayFrame.value;
       moveItems = selection.selectedObjectIds.value
         .map((id) => {
+          const obj = selection.objects.value.find((object) => object.id === id);
+          if (!obj || obj.locked) return null;
           const pose = frame?.poses[id];
           return pose && pose.visible ? { id, startX: pose.x, startY: pose.y } : null;
         })
@@ -386,9 +390,10 @@ export function useCanvasDrag(
     if (!(target instanceof Element)) return;
     const group = target.closest("[data-id]");
     const id = group?.getAttribute("data-id") ?? "";
-    if (!id || !selection.objects.value.some((object) => object.id === id)) return;
-    selection.selectObject(id);
-    onObjectClick?.(id);
+    const found = id ? selection.objects.value.find((object) => object.id === id) : undefined;
+    if (!found || found.locked) return;
+    selection.selectObject(found.id);
+    onObjectClick?.(found.id);
   }
 
   return {

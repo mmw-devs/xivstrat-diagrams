@@ -6,7 +6,7 @@ import { SCENE_VERSION, sceneSchema, type Scene } from "./schema.ts";
  */
 export const SCENE_RULES = {
   "duplicate-object-id": "所有对象的 `id` 必须唯一。",
-  "ring-radius": "环形对象的 `innerRadius` 必须小于 `outerRadius`。",
+  "ring-radius": "环形（ring）与扇环（arc）对象的 `innerRadius` 必须小于 `outerRadius`。",
   "duplicate-keyframe-id": "所有关键帧的 `id` 必须唯一。",
   "first-keyframe-time": "第一个关键帧的 `atMs` 必须是 0。",
   "keyframe-time-order": "关键帧必须按 `atMs` 严格递增，不能出现相同或更早的时间。",
@@ -127,10 +127,14 @@ function semanticIssues(scene: Scene): Issue[] {
       fail("duplicate-object-id", `对象 ID 重复：${object.id}`, `objects.${index}.id`);
     }
     objects.set(object.id, object);
-    if (object.kind === "shape" && object.shape === "ring" && object.innerRadius >= object.outerRadius) {
+    if (
+      object.kind === "shape" &&
+      (object.shape === "ring" || object.shape === "arc") &&
+      object.innerRadius >= object.outerRadius
+    ) {
       fail(
         "ring-radius",
-        `环形对象 ${object.id} 的 innerRadius 必须小于 outerRadius`,
+        `${object.shape === "arc" ? "扇环" : "环形"}对象 ${object.id} 的 innerRadius 必须小于 outerRadius`,
         `objects.${index}`,
       );
     }

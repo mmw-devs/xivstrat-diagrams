@@ -1,8 +1,26 @@
 import { ref } from "vue";
+import type { AssetGlyph } from "../assetCatalog";
+
+export interface ContextMenuSearchOption {
+  key: string;
+  label: string;
+  category: string;
+  glyph?: AssetGlyph;
+  shapePreset?: boolean;
+}
 
 export type ContextMenuEntry =
   | { type: "separator" }
   | { type: "header"; label: string }
+  | {
+      type: "search";
+      id: string;
+      placeholder: string;
+      disabled?: boolean;
+      autoFocus?: boolean;
+      search: (query: string) => ContextMenuSearchOption[];
+      onSelect: (key: string) => unknown;
+    }
   | {
       type: "item";
       id: string;

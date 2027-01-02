@@ -4,6 +4,7 @@ import type { Issue, Scene } from "@xivstrat/diagram-core";
 import { validateScene } from "@xivstrat/diagram-core";
 import { readScene } from "@xivstrat/diagram-editor";
 import { ApiError, getScene, getVersion, type SceneView } from "../api";
+import ExportDialog from "../components/ExportDialog.vue";
 import PlayerPanel from "../components/PlayerPanel.vue";
 import UiIcon from "../components/UiIcon.vue";
 import { connectRoom, readMembers, setLocalAwareness, type MemberInfo, type RoomConnection } from "../realtime";
@@ -20,9 +21,12 @@ const invalidIssues = ref<Issue[]>([]);
 const members = ref<MemberInfo[]>([]);
 const copied = ref("");
 const usingPolling = ref(false);
+const exportOpen = ref(false);
 const player = ref<InstanceType<typeof PlayerPanel> | null>(null);
 const currentStepIndex = computed(() => player.value?.activeStepIndex ?? -1);
 const currentStep = computed(() => scene.value?.steps?.[currentStepIndex.value]);
+const currentTimeMs = computed(() => player.value?.timeMs ?? 0);
+const currentTrailMode = computed(() => player.value?.trailMode ?? "active");
 const fixedVersion = computed(() => props.version !== undefined);
 const liveStatus = computed(() => {
   if (synced.value) return "实时同步";
@@ -208,9 +212,14 @@ onBeforeUnmount(() => {
           {{ liveStatus }}
           <span v-if="version !== null">· 已校验 v{{ version }}</span>
         </div>
-        <button class="btn" type="button" :disabled="!scene" @click="copyLink">
-          <UiIcon name="link" />复制{{ fixedVersion ? "版本" : "预览" }}链接
-        </button>
+        <div class="summary-actions">
+          <button class="btn" type="button" :disabled="!scene" @click="copyLink">
+            <UiIcon name="link" />复制{{ fixedVersion ? "版本" : "预览" }}链接
+          </button>
+          <button class="btn primary" type="button" :disabled="!scene" @click="exportOpen = true">
+            <UiIcon name="download" />导出
+          </button>
+        </div>
         <p v-if="copied" role="status" class="muted">{{ copied }}</p>
       </header>
 
@@ -241,6 +250,16 @@ onBeforeUnmount(() => {
         <span><kbd>←</kbd><kbd>→</kbd>切换步骤</span>
       </footer>
     </aside>
+
+    <ExportDialog
+      v-if="scene"
+      :open="exportOpen"
+      :scene="scene"
+      :initial-time-ms="currentTimeMs"
+      :initial-trail-mode="currentTrailMode"
+      :allow-json="true"
+      @close="exportOpen = false"
+    />
   </main>
 </template>
 
@@ -265,7 +284,8 @@ onBeforeUnmount(() => {
 .section + .section { border-top: 1px solid var(--border); }
 .summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
 .summary h1 { font-size: 19px; line-height: 1.4; }
-.summary .btn { margin-top: 6px; }
+.summary-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.summary-actions .btn { flex: 1 1 auto; }
 .status, .member, .members h2 { display: flex; align-items: center; gap: 8px; }
 .status { flex-wrap: wrap; color: var(--muted); font-size: 12px; }
 .signal { flex: 0 0 7px; height: 7px; background: var(--muted); border-radius: 50%; }
@@ -293,7 +313,7 @@ kbd { margin-right: 4px; border: 1px solid var(--border); background: var(--surf
   .section { padding: 16px; }
   .summary { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; }
   .summary h1 { font-size: 16px; }
-  .summary .btn { margin: 0; grid-area: 1 / 2 / 3; align-self: center; }
+  .summary-actions { margin: 0; grid-area: 1 / 2 / 3; align-self: center; flex-wrap: nowrap; }
   .summary p { grid-column: 1 / -1; }
   .shortcuts { display: none; }
 }
