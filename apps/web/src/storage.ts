@@ -5,6 +5,7 @@ export interface RecentScene {
 }
 
 const recentKey = "xivstrat:recent";
+const cursorTrailsKey = "xivstrat:cursor-trails";
 
 function read(key: string): string | null {
   try {
@@ -74,4 +75,12 @@ export function rememberScene(id: string, title: string): void {
 
 export function forgetRecentScene(id: string): void {
   write(recentKey, JSON.stringify(getRecentScenes().filter((item) => item.id !== id)));
+}
+
+export function getCursorTrailsEnabled(): boolean {
+  return read(cursorTrailsKey) !== "0";
+}
+
+export function setCursorTrailsEnabled(enabled: boolean): void {
+  write(cursorTrailsKey, enabled ? "1" : "0");
 }

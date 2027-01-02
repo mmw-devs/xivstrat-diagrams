@@ -35,6 +35,7 @@ const {
   assetDrag,
   grid,
   snapEnabled,
+  cursorTrailsEnabled,
   toggleGrid,
   toggleSnap,
   shouldSnap,
@@ -47,6 +48,7 @@ const {
   onCanvasPointerMove,
   onCanvasPointerUp,
   onCanvasPointerLeave,
+  onWorkspacePointerMove,
   onCanvasDblClick,
 } = editor;
 
@@ -241,6 +243,11 @@ function onStageAreaPointerDown(event: PointerEvent): void {
   if (selectedObjectIds.value.length > 0) editor.clearSelection();
 }
 
+function onStageAreaPointerMove(event: PointerEvent): void {
+  onPanPointerMove(event);
+  onWorkspacePointerMove(event);
+}
+
 function onPanPointerMove(event: PointerEvent): void {
   if (rightPanSession && rightPanSession.pointerId === event.pointerId) {
     if (!rightPanSession.moved) {
@@ -343,10 +350,11 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
       @wheel="onStageWheel"
       @pointerdown.capture="onPanPointerDownCapture"
       @pointerdown="onStageAreaPointerDown"
-      @pointermove="onPanPointerMove"
+      @pointermove="onStageAreaPointerMove"
       @pointerup="onPanPointerUp"
       @pointercancel="onPanPointerUp"
       @lostpointercapture="onPanPointerUp"
+      @pointerleave="onCanvasPointerLeave"
       @contextmenu.prevent="onStageAreaContextMenu"
     >
       <div ref="safeBoxRef" class="stage-safe-box">
@@ -363,7 +371,6 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
             @pointerup="onCanvasPointerUp"
             @pointercancel="onCanvasPointerUp"
             @lostpointercapture="onCanvasPointerUp"
-            @pointerleave="onCanvasPointerLeave"
             @dblclick="onCanvasDblClick"
           >
             <SceneStage
@@ -380,12 +387,6 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
               :zoom="viewport.zoom.value"
             />
           </div>
-          <RemotePresenceLayer
-            v-if="isOnKeyframe"
-            :stage-element="stageRef"
-            :show-player="false"
-            :same-frame-editors="sameFrameEditors"
-          />
           <TransformOverlay v-if="isOnKeyframe && !routing" />
           <PathOverlay v-if="routing" />
           <div
@@ -446,6 +447,17 @@ async function onAssetDrop(event: DragEvent): Promise<void> {
           </template>
         </div>
       </div>
+      <RemotePresenceLayer
+        v-if="isOnKeyframe"
+        :stage-area-element="stageAreaRef"
+        :stage-element="stageRef"
+        :show-player="false"
+        :same-frame-editors="sameFrameEditors"
+        :show-cursor-trails="cursorTrailsEnabled"
+        :zoom="viewport.zoom.value"
+        :pan-x="viewport.panX.value"
+        :pan-y="viewport.panY.value"
+      />
     </div>
 
     <div class="floating-top-slot">

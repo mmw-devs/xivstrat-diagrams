@@ -26,6 +26,9 @@ const emit = defineEmits<{
 
 const {
   scene,
+  localMode,
+  cursorTrailsEnabled,
+  toggleCursorTrails,
   steps,
   sortedKeyframes,
   selectedKeyframeId,
@@ -249,6 +252,17 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
         :title="`运动尾迹：${trailLabel}（点击切换：${playback.playing.value ? '拖尾' : '选中'} / 全员 / 关）`" @click="blurOnMouseClick($event); emit('cycleTrail')">
         <UiIcon name="trail" :size="15" /><span class="trail-text">{{ trailLabel }}</span>
       </button>
+      <button
+        v-if="!localMode"
+        class="btn small cursor-trail-toggle"
+        type="button"
+        aria-label="协作者光标尾迹"
+        :aria-pressed="cursorTrailsEnabled"
+        :title="cursorTrailsEnabled ? '已开启协作者光标尾迹（点击关闭）' : '已关闭协作者光标尾迹（点击开启）'"
+        @click="blurOnMouseClick($event); toggleCursorTrails()"
+      >
+        <UiIcon name="cursorTrail" :size="15" /><span class="trail-text">光标尾迹</span>
+      </button>
       <button class="btn flat icon" :class="{ active: grid }" :aria-pressed="grid" title="切换辅助线 (G)" aria-label="辅助线" @click="blurOnMouseClick($event); emit('toggleGrid')">
         <UiIcon name="grid" :size="17" />
       </button>
@@ -330,8 +344,8 @@ function selectRelativeFrame(event: MouseEvent, delta: -1 | 1): void {
 .frame-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--accent-strong); min-width: 0; max-width: 16em; }
 .frame-badge b { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; background: var(--ink); color: #fffdf8; border-radius: 5px; font-size: 12px; flex: none; }
 .frame-badge-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.snap-toggle, .trail-toggle { color: var(--muted); background: transparent; }
-.snap-toggle[aria-pressed=true], .trail-toggle[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
+.snap-toggle, .trail-toggle, .cursor-trail-toggle { color: var(--muted); background: transparent; }
+.snap-toggle[aria-pressed=true], .trail-toggle[aria-pressed=true], .cursor-trail-toggle[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
 .curve-active { color: var(--accent-strong); background: var(--accent-soft); font-weight: 600; }
 .path-entry { color: var(--accent-strong); border-color: var(--accent-border); }
 .path-bar { min-height: 42px; gap: 6px; }

@@ -76,6 +76,8 @@ const {
   selfName,
   copyNotice,
   helpOpen,
+  cursorTrailsEnabled,
+  toggleCursorTrails,
   floatingPanels,
   grid,
   playback,
@@ -230,6 +232,10 @@ function memberLocation(member: { role: string; keyframeId: string }): string {
             </span>
           </div>
         </div>
+        <label class="field-row collab-trail-toggle">
+          <input type="checkbox" :checked="cursorTrailsEnabled" @change="toggleCursorTrails" />
+          <span>显示协作者光标尾迹</span>
+        </label>
       </div>
       <div v-else-if="panel === 'agent'" class="share-body">
         <p class="muted">

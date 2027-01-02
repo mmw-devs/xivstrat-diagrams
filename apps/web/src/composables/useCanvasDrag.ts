@@ -124,6 +124,25 @@ export function useCanvasDrag(
     };
   }
 
+  /** 允许超出场地边界的未截断坐标，仅做宽松安全夹紧供远端光标与尾迹使用。 */
+  function pointerToArenaUnclamped(event: PointerEvent): { x: number; y: number } | null {
+    const current = room.scene.value;
+    const rect = svgRect() ?? stageRect();
+    if (!current || !rect || rect.width === 0 || rect.height === 0) return null;
+    const rawX = ((event.clientX - rect.left) / rect.width) * current.arena.width;
+    const rawY = ((event.clientY - rect.top) / rect.height) * current.arena.height;
+    return {
+      x: round1(clamp(rawX, -current.arena.width * 3, current.arena.width * 4)),
+      y: round1(clamp(rawY, -current.arena.height * 3, current.arena.height * 4)),
+    };
+  }
+
+  function onWorkspacePointerMove(event: PointerEvent): void {
+    if (room.localMode) return;
+    const point = pointerToArenaUnclamped(event);
+    if (point) broadcastCursor(point);
+  }
+
   function findHitObjectId(event: PointerEvent): string {
     const target = event.target;
     if (!(target instanceof Element)) return "";
@@ -305,7 +324,6 @@ export function useCanvasDrag(
 
   function onCanvasPointerMove(event: PointerEvent): void {
     const point = pointerToArena(event);
-    if (point && !room.localMode) broadcastCursor(point);
     if (!mode || event.pointerId !== activePointer) return;
     if (!moved) {
       if (Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) < 3) return;
@@ -410,6 +428,7 @@ export function useCanvasDrag(
     onCanvasPointerMove,
     onCanvasPointerUp,
     onCanvasPointerLeave,
+    onWorkspacePointerMove,
     onCanvasDblClick,
   };
 }
