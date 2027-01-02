@@ -44,6 +44,50 @@ npm run dev:playground  # 加载 examples/swap.scene.json
 | `examples/swap.scene.json` | 双组换位（示例数据），用于验证校验、采样、跳转与示例播放器 |
 | `examples/m5s-p2-disco-infernal.scene.json` | M5S P2「激热跳舞街」聚光灯（顺时针）场景 |
 
+## StratBoard Lite 桌面版（Windows / macOS）
+
+**StratBoard Lite** 是与 Web 全量版同源构建的离线单人桌面编辑器，完整保留画布、素材、范围图元、时间轴、路径编辑、快捷键与 PNG / GIF / JSON 导出能力，并在编译期剔除实时协作、WebSocket 房间、Agent 接口与管理页模块：
+
+- **全操作撤销 / 重做**：单人模式下结构性操作（增删对象、关键帧、步骤与调整帧时间）同样支持逐步 `Ctrl/⌘+Z` 撤回。
+- **本地文件工作流**：支持 `Ctrl/⌘+N` 新建、`O` 打开、`S` 保存、`Shift+S` 另存为、`E` 导出；支持未保存关闭确认、最近打开文件、崩溃自动恢复草稿与拖入 `.json` 打开。
+- **文件关联与格式互通**：主关联扩展名为 `.xivstrat.json`，同时兼容普通 `.json`，与 Web 版使用完全一致的 `diagram/0.2` 场景结构。
+- **本地场地背景图**：支持选择或拖入本地 PNG / WebP / JPG 图片（≤ 10 MB）；含 `local:*` 背景的场景导入 Web 版或其他设备时会自动回退为默认底图。
+
+### 下载与安装
+
+前往 [Releases](https://github.com/mmw-devs/xivstrat-diagrams/releases) 下载最新 `desktop-v*` 版本对应的安装包：
+
+| 平台 | 安装包 | 安装方式 |
+| --- | --- | --- |
+| macOS（Apple Silicon） | `StratBoard Lite_*_aarch64.dmg` | 打开后将 `StratBoard Lite` 拖入「应用程序」 |
+| macOS（Intel） | `StratBoard Lite_*_x64.dmg` | 打开后将 `StratBoard Lite` 拖入「应用程序」 |
+| Windows（64 位） | `StratBoard Lite_*_x64-setup.exe` | NSIS 当前用户安装（推荐） |
+| Windows（64 位） | `StratBoard Lite_*_x64_*.msi` | MSI 安装包（需 WebView2 Runtime，Win10/11 通常已预装） |
+
+### 首次运行说明（未签名安装包）
+
+当前阶段产物为未签名安装包，首次启动如遇系统安全提示，按如下方式放行即可：
+
+- **macOS**：在「系统设置 → 隐私与安全性」中点击「仍要打开」，或在终端执行：
+
+  ```bash
+  xattr -cr "/Applications/StratBoard Lite.app"
+  ```
+
+- **Windows**：SmartScreen 提示「未知发布者」时，点击「更多信息 → 仍要运行」。
+
+### 从源码构建
+
+需要 Node.js >= 24、Rust stable 工具链及对应平台构建依赖（macOS：Xcode Command Line Tools；Windows：MSVC Build Tools 与 WebView2 Runtime）：
+
+```bash
+npm install
+npm --prefix desktop install
+npm run build:desktop
+```
+
+架构说明、签名配置与发版流程详见 [docs/desktop.md](docs/desktop.md)。
+
 ## 使用方式
 
 ### 编辑场景
